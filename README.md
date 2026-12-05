@@ -26,6 +26,7 @@ https://www.vjshi.com/handholding/invited/RbaEfAz?utm_source=invite&utm_medium=s
 bilibili（B站） https://space.bilibili.com/404783526
 
 如果您受益于本项目，不妨请作者喝杯咖啡，您的支持是我最大的动力
-支付宝收款码 微信收款码
+https://github.com/balu112121/ComfyUI_NanKo_AI_Recognize/blob/main/WeChat.jpg
+https://github.com/balu112121/ComfyUI_NanKo_AI_Recognize/blob/main/Alipay.jpg
 商务合作
 如果您有定制工作流/节点的需求，或者想要学习插件制作的相关课程，请联系我 wechat:nankodesign2001
