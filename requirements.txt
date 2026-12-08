@@ -1,0 +1,29 @@
+torch
+numpy
+Pillow
+transformers>=4.49.0
+accelerate
+
+# ── 提示词优化大师依赖 ──
+llama-cpp-python>=0.2.90
+
+# 说明：
+# - Qwen2.5-VL 相关组件需要 transformers>=4.49.0（你已有）
+# - llama-cpp-python 是 GGUF 推理核心；GPU 加速请按下方 README 安装对应 CUDA wheel
+#
+# ── 持久显示图像（子节点）──
+# 只用到 torch / numpy / Pillow / folder_paths，全部是 ComfyUI 自带，
+# 本文件无需为它新增任何一行依赖。
+# Pillow >= 8.3 即可（需要 PngImagePlugin.add_itxt 写中文元数据），
+# ComfyUI 自带的版本远高于此，正常装完就能跑。
+#
+# ── 图像对比预览（子节点）──
+# 同样只用 torch / numpy / Pillow / folder_paths（ComfyUI 自带），
+# 本文件依然无需为它新增任何一行依赖。
+# Pillow >= 9.1 即可（用到 Image.Resampling；更低版本会自动退回 Image.LANCZOS），
+# 临时文件写进 ComfyUI/temp，不留垃圾在 output。
+#
+# ── 自定义加载图库（子节点）──
+# 后端 nodes/南光AIGC-自定义加载图库.py 只依赖 torch / numpy / Pillow / aiohttp，
+# 这四样 ComfyUI 全都自带，同样不需要为它新增依赖；前端只用原生 JS，无第三方库。
+# 目录扫描与缩略图生成都在子线程里跑（asyncio.to_thread），不会阻塞出图队列。
