@@ -1,0 +1,188 @@
+[
+  {
+    "id": "90d98887b1",
+    "name": "qwen_image_2.1_int8_convrot + 【南光AIGC】Qwen_Image_2.1人物姿态动作迁移",
+    "state": {
+      "multi": {
+        "lora": true,
+        "model": true
+      },
+      "models": [
+        {
+          "id": "diffusion_models|qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors",
+          "key": "diffusion_models",
+          "name": "qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors",
+          "title": "qwen_image_2.1_int8_convrot",
+          "version": "",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "qwen_image_2.1_int8_convrot",
+          "update": false,
+          "latest": null,
+          "dtype": "default"
+        }
+      ],
+      "loras": [
+        {
+          "id": "loras|Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0.safetensors",
+          "key": "loras",
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0.safetensors",
+          "title": "【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0",
+          "version": "",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0",
+          "update": false,
+          "latest": null,
+          "w": 1
+        },
+        {
+          "id": "loras|Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "key": "loras",
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "title": "Qwen_Image_2.1-Lora6步加速",
+          "version": "V8.0",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "Qwen 2.1",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0",
+          "update": false,
+          "latest": {
+            "id": 3351025,
+            "name": "V8.0"
+          },
+          "w": 1
+        }
+      ]
+    },
+    "cover": true,
+    "created": 1797086822,
+    "gen": {
+      "prompt": "",
+      "negative": "",
+      "params": {
+        "seed": 372854798514478,
+        "steps": 6,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "models": [
+        "qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors"
+      ],
+      "loras": [
+        {
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "strength": 1.0
+        }
+      ],
+      "source": "history",
+      "size": null
+    }
+  },
+  {
+    "id": "07aeb1f878",
+    "name": "qwen_image_2.1_int8_convrot + 【南光AIGC】Qwen_Image_2.1人物姿态动作迁移",
+    "state": {
+      "multi": {
+        "lora": true,
+        "model": true
+      },
+      "models": [
+        {
+          "id": "diffusion_models|qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors",
+          "key": "diffusion_models",
+          "name": "qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors",
+          "title": "qwen_image_2.1_int8_convrot",
+          "version": "",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "qwen_image_2.1_int8_convrot",
+          "update": false,
+          "latest": null,
+          "dtype": "default"
+        }
+      ],
+      "loras": [
+        {
+          "id": "loras|Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0.safetensors",
+          "key": "loras",
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0.safetensors",
+          "title": "【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0",
+          "version": "",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "【南光AIGC】Qwen_Image_2.1人物姿态动作迁移V8.0",
+          "update": false,
+          "latest": null,
+          "w": 1
+        },
+        {
+          "id": "loras|Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "key": "loras",
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "title": "Qwen_Image_2.1-Lora6步加速",
+          "version": "V8.0",
+          "family": "Qwen_Image_2.1",
+          "badge": "QWEN_IMAGE_2.1",
+          "base_model": "Qwen 2.1",
+          "cover": false,
+          "cover_v": 0,
+          "triggers": [],
+          "file_name": "【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0",
+          "update": false,
+          "latest": {
+            "id": 3351025,
+            "name": "V8.0"
+          },
+          "w": 1
+        }
+      ]
+    },
+    "cover": true,
+    "created": 1797086820,
+    "gen": {
+      "prompt": "",
+      "negative": "",
+      "params": {
+        "seed": 372854798514478,
+        "steps": 6,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "models": [
+        "qwen_image_2.1/qwen_image_2.1_int8_convrot.safetensors"
+      ],
+      "loras": [
+        {
+          "name": "Qwen-Image-2.1/【南光AIGC】Qwen_Image_2.1-Lora6步加速V8.0.safetensors",
+          "strength": 1.0
+        }
+      ],
+      "source": "history",
+      "size": null
+    }
+  }
+]
