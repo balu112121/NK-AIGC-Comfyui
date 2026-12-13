@@ -3,32 +3,33 @@
 NK-AIGC-Comfyui 南光AIGC为设计师开发一款高效办公商业落地变现Comfyui节点插件合集!
 
 
-## 一、安装
+## 一、安装教程
+节点链接地址
+https://github.com/balu112121/NK-AIGC-Comfyui/tree/main
+
+1、通过ComfyUI-Manager在线安装（推荐）；
+2、通过git clone下载插件包，放到ComfyUI/custom_nodes目录下，重启ComfyUI即可安装本插件；
+3、定制节点私信:nankodesign2001，下载插件包，放到ComfyUI/custom_nodes目录下，重启ComfyUI即可安装本插件；
 
 ### 1. 放进 custom_nodes
 
 把整个 `NK-AIGC-Comfyui` 文件夹拷贝到 ComfyUI 的 `custom_nodes` 目录：
 
-```
 ComfyUI/
 └── custom_nodes/
     └── NK-AIGC-Comfyui/
+案例路径 `H:\ComfyUI-TY-v1.7\ComfyUI\custom_nodes\NK-AIGC-Comfyui
 
-
-最终路径形如 `H:\ComfyUI-TY-v1.7\ComfyUI\custom_nodes\NK-AIGC-Comfyui\`。
-
+另外还要安装素材图库模型包;
+Nanko_Library需要下载放在models里面
 ### 2. 安装依赖
-
-
 # 在 ComfyUI 的 Python 环境里执行（绘世启动器：秋叶包 → 环境维护 → 打开命令行）
 python -m pip install -r custom_nodes/NK-AIGC-Comfyui/requirements.txt
-```
 
-`南光AIGC-图像对比预览` 只用到 `torch / numpy / Pillow / folder_paths`，**全部是 ComfyUI 自带**，不需要为它额外装任何东西。`requirements.txt` 里的 llama-cpp-python 属于「提示词优化」节点，与对比预览无关，装不上也不影响本节点。
 
 ### 3. 重启并验证
 
-完全退出 ComfyUI 后重新启动（不是只刷新网页），启动日志应出现：
+节点安装后重启Comfyui软件（跟新节点刷新网页即可）
 
 
 ## 二、关于南光AIGC
@@ -61,6 +62,7 @@ bilibili（B站） https://space.bilibili.com/404783526
 
 ## 三、赞赏打赏
 如果您受益于本项目，不妨请作者喝杯咖啡，您的支持是我最大的动力
-支付宝收款码 微信收款码
+微信收款码 https://github.com/balu112121/NK-AIGC-Comfyui/blob/main/images/%E5%BE%AE%E4%BF%A1%E8%B5%9E%E8%B5%8F%E7%A0%81.jpg
+支付宝收款码 https://github.com/balu112121/NK-AIGC-Comfyui/blob/main/images/%E6%94%AF%E4%BB%98%E5%AE%9D%E8%B5%9E%E8%B5%8F%E7%A0%81.jpg
 商务合作
 如果您有定制工作流/节点的需求，或者想要学习插件制作的相关课程，请联系我 wechat:nankodesign2001
