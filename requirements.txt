@@ -1,0 +1,44 @@
+torch
+numpy
+Pillow
+transformers>=4.49.0
+accelerate
+psutil
+nvidia-ml-py
+
+# ── 提示词优化大师依赖 ──
+llama-cpp-python>=0.2.90
+
+# 说明：
+# - Qwen2.5-VL 相关组件需要 transformers>=4.49.0（你已有）
+# - llama-cpp-python 是 GGUF 推理核心；GPU 加速请按下方 README 安装对应 CUDA wheel
+#
+# ── 持久显示图像（子节点）──
+# 只用到 torch / numpy / Pillow / folder_paths，全部是 ComfyUI 自带，
+# 本文件无需为它新增任何一行依赖。
+# Pillow >= 8.3 即可（需要 PngImagePlugin.add_itxt 写中文元数据），
+# ComfyUI 自带的版本远高于此，正常装完就能跑。
+#
+# ── 图像对比预览（子节点）──
+# 同样只用 torch / numpy / Pillow / folder_paths（ComfyUI 自带），
+# 本文件依然无需为它新增任何一行依赖。
+# Pillow >= 9.1 即可（用到 Image.Resampling；更低版本会自动退回 Image.LANCZOS），
+# 临时文件写进 ComfyUI/temp，不留垃圾在 output。
+#
+# ── 自定义加载图库（子节点）──
+# 后端 nodes/南光AIGC-自定义加载图库.py 只依赖 torch / numpy / Pillow / aiohttp，
+# 这四样 ComfyUI 全都自带，同样不需要为它新增依赖；前端只用原生 JS，无第三方库。
+# 目录扫描与缩略图生成都在子线程里跑（asyncio.to_thread），不会阻塞出图队列。
+#
+# ── 加载图像(像素缩放）（子节点）──
+# 后端 nodes/南光AIGC-加载图像(像素缩放）.py 只使用 ComfyUI 自带的
+# torch / numpy / Pillow / comfy.utils / folder_paths；前端为原生 JavaScript。
+# 不需要安装任何额外依赖，也不需要下载模型。
+#
+# ── 图像转矢量SVG（子节点，百度 Unlimited-SVG）──
+# 依赖 safetensors / huggingface_hub / accelerate / einops / addict / easydict，
+# 这些 ComfyUI 通常已自带；如首次运行报缺依赖再执行：
+#   pip install safetensors huggingface_hub accelerate einops addict easydict
+# transformers 用上面的 >=4.49.0 即可，官方参考版本 4.46.3，但模型自带建模代码，
+# 4.49+ 一般兼容，无需为此降级（避免影响 Qwen2.5-VL 反推提示词节点）。
+# 首次运行会从 hf-mirror.com 下载约 6.67GB 权重，需要支持 BF16 的 NVIDIA 显卡。

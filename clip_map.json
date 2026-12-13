@@ -1,0 +1,97 @@
+{
+  "Anima": {
+    "clip": "qwen_3_06b_base.safetensors",
+    "type": "stable_diffusion",
+    "vae": "qwen_image_vae.safetensors"
+  },
+  "ERNIE": {
+    "clip": "ministral-3-3b.safetensors",
+    "type": "ernie_image",
+    "vae": "flux2-vae.safetensors"
+  },
+  "Flux": {
+    "clip": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "clip2": "clip_l.safetensors",
+    "type": "flux",
+    "vae": "ae.safetensors"
+  },
+  "Flux2": {
+    "clip": "mistral_3_small_flux2_fp8.safetensors",
+    "type": "flux2",
+    "vae": "flux2-vae.safetensors"
+  },
+  "Ideogram4": {
+    "clip": "qwen3vl_8b_fp8_scaled.safetensors",
+    "type": "ideogram4",
+    "vae": "flux2-vae.safetensors"
+  },
+  "Klein-4B": {
+    "clip": "qwen_3_4b.safetensors",
+    "type": "flux2",
+    "vae": "flux2-vae.safetensors"
+  },
+  "Klein-9B": {
+    "clip": "qwen3vl_8b_fp8_scaled.safetensors",
+    "type": "flux2",
+    "vae": "flux2-vae.safetensors"
+  },
+  "Krea2": {
+    "clip": "qwen3vl_4b_bf16.safetensors",
+    "type": "krea2",
+    "vae": "qwen_image_vae.safetensors"
+  },
+  "LTX2.3": {
+    "clip": "gemma_3_12B_it_fp8_e4m3fn.safetensors",
+    "type": "ltxv",
+    "vae": "ltx-2.3-video-vae-bf16.safetensors",
+    "vae2": "ltx-2.3-audio-vae-bf16.safetensors"
+  },
+  "LTX2.5": {
+    "clip": "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+    "type": "ltxv",
+    "vae": "ltx-2.5-video-vae-bf16.safetensors",
+    "vae2": "ltx-2.5-audio-vae-bf16.safetensors"
+  },
+  "MiniMax-H3": {
+    "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "type": "minimax",
+    "vae": "minimax_h3_video_vae_fp16.safetensors",
+    "vae2": "minimax_h3_audio_vae_fp32.safetensors"
+  },
+  "Moss": {
+    "clip": "qwen3.5_9b_w4a8_gptq.safetensors",
+    "type": "moss_image",
+    "vae": "flux2-vae_small.safetensors",
+    "aliases": [
+      "Moss",
+      "Moss1"
+    ]
+  },
+  "Qwen_Image": {
+    "clip": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "type": "qwen_image",
+    "vae": "qwen_image_vae.safetensors",
+    "aliases": [
+      "Qwen"
+    ]
+  },
+  "Qwen_Image_2.1": {
+    "clip": "qwen3vl_8b_int8_convrot.safetensors",
+    "type": "qwen_image",
+    "vae": "qwen_image_2.1_vae_bf16.safetensors",
+    "aliases": [
+      "Qwen2.1"
+    ]
+  },
+  "SDXL": {
+    "clip": "clip_l.safetensors",
+    "clip2": "clip_g.safetensors",
+    "type": "sdxl",
+    "vae": "sdxl_vae.safetensors"
+  },
+  "Z-Image": {
+    "clip": "qwen_3_4b.safetensors",
+    "type": "lumina2",
+    "vae": "ae.safetensors"
+  }
+}
