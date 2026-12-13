@@ -1,0 +1,212 @@
+"""南光AIGC-加载图像(工作台) 节点
+
+维护参考图列表（最多 9 张，顺序即 <imageN> 的 N），打包成 NK_IMAGES 数据包。
+不做遮罩、不做扩图、不生成。唯一的图像处理是「可选的参考图缩放」：
+开关关闭时张量原样透传；开启时在内存里按总像素等比缩放，
+不写任何文件、不覆盖 input 目录里的原图。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+
+import folder_paths
+import numpy as np
+import torch
+from PIL import Image, ImageOps
+
+NODE_CATEGORY = "南光AIGC/工作台"
+NK_IMAGES = "NK_IMAGES"
+MAX_IMAGES = 9
+
+
+# ==============================================================================
+# 公共函数：工作台 / 文本编码都用这里的
+# ==============================================================================
+
+def image_list(load):
+    """参考图张量列表（最多 9 张），没有图返回空列表。"""
+    if not isinstance(load, dict):
+        return []
+    return list(load.get("images") or [])[:MAX_IMAGES]
+
+
+def first_image_size(load):
+    """(宽, 高)：首张参考图的原始像素尺寸；没有图返回 (None, None)。"""
+    refs = image_list(load)
+    if not refs:
+        return None, None
+    first = refs[0]
+    return int(first.shape[2]), int(first.shape[1])
+
+
+# ==============================================================================
+# 读文件
+# ==============================================================================
+
+def _path_of(name):
+    """解析图像路径。
+
+    - 素材库内的绝对路径：放行（白名单校验，只认素材根目录下的文件）
+    - 其余按 ComfyUI 惯例走 input / output / temp 相对路径
+    """
+    raw = str(name)
+    if os.path.isabs(raw):
+        from ..image_workbench.assets import is_within_root
+        if not is_within_root(raw):
+            raise ValueError(f"图像不在素材库目录内：{raw}")
+        if not os.path.isfile(raw):
+            raise ValueError(f"找不到图像文件：{raw}（可能已被删除，请重新选择）")
+        return raw
+
+    path = folder_paths.get_annotated_filepath(raw)
+    if not path or not os.path.isfile(path):
+        raise ValueError(f"找不到图像文件：{name}（可能已被删除，请在加载图像节点里移除后重新添加）")
+    return path
+
+
+def _load_image(name):
+    image = ImageOps.exif_transpose(Image.open(_path_of(name)))
+    if image.mode == "I":
+        image = image.point(lambda i: i * (1 / 255))
+    array = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
+    return torch.from_numpy(array)[None,]
+
+
+def _parse_state(text):
+    try:
+        state = json.loads(text or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+# ==============================================================================
+# 可选的参考图缩放：内存张量，不落盘
+# ==============================================================================
+
+RESIZE_METHOD = "area"
+RESIZE_MIN_MP = 0.1
+RESIZE_MAX_MP = 16.0
+RESIZE_DEFAULT_MP = 1.0
+RESIZE_ALIGN = 8
+
+
+def _resize_config(state):
+    cfg = state.get("resize")
+    if not isinstance(cfg, dict):
+        return {"enabled": False, "megapixels": RESIZE_DEFAULT_MP, "include_first": True}
+    try:
+        enabled = bool(cfg.get("enabled", False))
+    except (TypeError, ValueError):
+        enabled = False
+    try:
+        mp = float(cfg.get("megapixels", RESIZE_DEFAULT_MP))
+    except (TypeError, ValueError):
+        mp = RESIZE_DEFAULT_MP
+    mp = min(RESIZE_MAX_MP, max(RESIZE_MIN_MP, mp))
+    try:
+        include_first = bool(cfg.get("include_first", True))
+    except (TypeError, ValueError):
+        include_first = True
+    return {"enabled": enabled, "megapixels": mp, "include_first": include_first}
+
+
+def _target_size(width, height, megapixels):
+    ratio = width / float(height)
+    total = max(RESIZE_MIN_MP, float(megapixels)) * 1024 * 1024
+    new_w = math.sqrt(total * ratio)
+    new_h = math.sqrt(total / ratio)
+    new_w = max(RESIZE_ALIGN, int(round(new_w / RESIZE_ALIGN)) * RESIZE_ALIGN)
+    new_h = max(RESIZE_ALIGN, int(round(new_h / RESIZE_ALIGN)) * RESIZE_ALIGN)
+    return new_w, new_h
+
+
+def _resize_tensor(image, megapixels):
+    """在内存里缩放一张 [1,H,W,C] 的 float 张量，返回同结构张量。"""
+    _, h, w, c = image.shape
+    new_w, new_h = _target_size(w, h, megapixels)
+    if new_w == w and new_h == h:
+        return image
+    arr = (image[0].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+    pil = Image.fromarray(arr, mode="RGB" if c == 3 else "RGBA")
+    box = getattr(getattr(Image, "Resampling", Image), "BOX", Image.BILINEAR)
+    pil = pil.resize((new_w, new_h), box)
+    out = np.asarray(pil, dtype=np.float32) / 255.0
+    return torch.from_numpy(out[None,])
+
+
+# ==============================================================================
+# 裁剪：归一化 rect（x, y, w, h 都是 0~1）切张量
+# ==============================================================================
+
+def _apply_crop(image, crop):
+    if not isinstance(crop, dict):
+        return image
+    rect = crop.get("rect")
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        return image
+    try:
+        x, y, w, h = (min(max(float(value), 0.0), 1.0) for value in rect)
+    except (TypeError, ValueError):
+        return image
+
+    w = min(w, 1.0 - x)
+    h = min(h, 1.0 - y)
+    if w <= 0.0 or h <= 0.0:
+        return image
+
+    _, height, width, _ = image.shape
+    left = min(int(round(x * width)), width - 1)
+    top = min(int(round(y * height)), height - 1)
+    right = min(width, max(left + 1, int(round((x + w) * width))))
+    bottom = min(height, max(top + 1, int(round((y + h) * height))))
+    return image[:, top:bottom, left:right, :]
+
+
+class NK_LoadImageWorkbench:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "state_json": ("STRING", {"default": "", "multiline": False, "hidden": True}),
+            },
+        }
+
+    RETURN_TYPES = ("NK_IMAGES",)
+    RETURN_NAMES = ("图像",)
+    FUNCTION = "execute"
+    CATEGORY = NODE_CATEGORY
+
+    def execute(self, state_json=""):
+        state = _parse_state(state_json)
+
+        names = []
+        images = []
+        for item in (state.get("images") or [])[:MAX_IMAGES]:
+            name = item.get("name") if isinstance(item, dict) else item
+            if not isinstance(name, str) or not name:
+                continue
+            image = _load_image(name)
+            if isinstance(item, dict):
+                image = _apply_crop(image, item.get("crop"))
+            names.append(name)
+            images.append(image)
+
+        # 可选缩放：只在内存里做，原图文件一个字节都不动。
+        cfg = _resize_config(state)
+        if cfg["enabled"]:
+            scaled = []
+            for index, image in enumerate(images):
+                if index == 0 and not cfg["include_first"]:
+                    scaled.append(image)
+                else:
+                    scaled.append(_resize_tensor(image, cfg["megapixels"]))
+            images = scaled
+
+        return ({"images": images, "names": names, "has_image": bool(images)},)
+
+
+NODE_CLASS_MAPPINGS = {"NK_LoadImageWorkbench": NK_LoadImageWorkbench}
+NODE_DISPLAY_NAME_MAPPINGS = {"NK_LoadImageWorkbench": "南光AIGC-加载图像(工作台)"}
