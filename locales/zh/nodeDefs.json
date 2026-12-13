@@ -1,0 +1,173 @@
+{
+  "NK_AIGC_LoadImagePixelScale": {
+    "display_name": "南光AIGC-加载图像(像素缩放）",
+    "description": "加载图像并按目标百万像素等比缩放，支持分辨率步进取整，同步输出 IMAGE 与同尺寸 MASK。",
+    "inputs": {
+      "image": {
+        "name": "图像",
+        "tooltip": "选择 ComfyUI/input 中的图像，或点击「加载选择图像」上传"
+      },
+      "upscale_method": {
+        "name": "缩放算法",
+        "tooltip": "IMAGE 与 MASK 共同使用的插值算法"
+      },
+      "megapixels": {
+        "name": "目标总像素（百万像素）",
+        "tooltip": "1.00 百万像素等于 1024×1024 的像素面积；保持原图宽高比"
+      },
+      "resolution_steps": {
+        "name": "分辨率步进",
+        "tooltip": "输出宽、高分别取此数值的整数倍；模型工作流常用 8、16、32 或 64"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "IMAGE"
+      },
+      "1": {
+        "name": "MASK"
+      }
+    }
+  },
+  "NanGuangLoadText": {
+    "display_name": "南光AIGC-加载文本",
+    "description": "加载本地文本文件并自动填充到编辑框，可直接修改后输出。",
+    "inputs": {
+      "text": {
+        "name": "文本内容",
+        "tooltip": "在此编辑文本，或点击“加载文本文件”按钮从本地文件导入"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文本"
+      }
+    }
+  },
+  "NK_AIGC_ImageToVectorSVG": {
+    "display_name": "南光AIGC-图像转矢量SVG",
+    "description": "用百度 ERNIE 多模态团队开源的 Unlimited-SVG 本地推理，把位图重绘成可编辑矢量；输出 SVG 源码并落盘，节点内直接矢量预览。",
+    "inputs": {
+      "图像": {
+        "name": "图像",
+        "tooltip": "要矢量化的位图。批次输入时按「批次取帧」选其中一帧"
+      },
+      "图像类型": {
+        "name": "图像类型",
+        "tooltip": "按内容选：图形越规整温度越低（保几何与文字），照片类温度高一些可避免重复循环"
+      },
+      "温度": {
+        "name": "温度",
+        "tooltip": "0 = 严格贪心解码，结果稳定可复现；大于 0 走随机采样，配合「随机种子」可复现"
+      },
+      "最大生成长度": {
+        "name": "最大生成长度",
+        "tooltip": "复杂图的 SVG 常超过 1 万 token，默认 30000；被截断时可再放宽，但会更慢"
+      },
+      "画布填充": {
+        "name": "画布填充",
+        "tooltip": "等比缩放后补齐到 2048×2048 的空白区颜色，官方用中性灰"
+      },
+      "遮罩阈值": {
+        "name": "遮罩阈值",
+        "tooltip": "遮罩值大于该阈值视为命中，命中区域会被刷白（不参与矢量化）"
+      },
+      "遮罩羽化": {
+        "name": "遮罩羽化",
+        "tooltip": "对遮罩边缘做高斯羽化（像素），避免填白边界出现硬切口"
+      },
+      "批次取帧": {
+        "name": "批次取帧",
+        "tooltip": "图像是批次时取第几帧（超出自动取最后一帧）"
+      },
+      "随机种子": {
+        "name": "随机种子",
+        "tooltip": "仅「温度」大于 0 时生效；固定种子可复现同一张结果"
+      },
+      "文件前缀": {
+        "name": "文件前缀",
+        "tooltip": "保存到 output/svg 时的文件名前缀，建议用英文避免路径编码问题"
+      },
+      "保存文件": {
+        "name": "保存文件",
+        "tooltip": "把 SVG 写进 ComfyUI/output/svg；关闭则只在 temp 里留一份预览"
+      },
+      "自动下载权重": {
+        "name": "自动下载权重",
+        "tooltip": "找不到 models/Unlimited-SVG 时自动从 ModelScope 下载约 6.7GB 权重"
+      },
+      "执行后卸载模型": {
+        "name": "执行后卸载模型",
+        "tooltip": "出图后释放约 7GB 显存并结束常驻进程；连跑多张时保持关闭最省时间"
+      },
+      "遮罩": {
+        "name": "遮罩",
+        "tooltip": "可选。遮罩命中区域会刷成白色，用于去掉画面里的干扰元素；不接则整图参与矢量化"
+      },
+      "推理分辨率": {
+        "name": "推理分辨率",
+        "tooltip": "官方按 2048 整图推理，实测峰值约 12.5GB（权重 6.5GB + 激活 6GB）；12GB 及以下显卡用「自动」，会按空闲显存退到 1024。实测降分辨率不会变快"
+      },
+      "运行方式": {
+        "name": "运行方式",
+        "tooltip": "自动：transformers 4.x 直接在当前环境跑，5.x 走隔离运行时（4.46.3）；选「当前环境」在 5.x 下也会自动改走隔离运行时"
+      },
+      "自动安装隔离环境": {
+        "name": "自动安装隔离环境",
+        "tooltip": "首次使用隔离环境时自动建 venv 并装 transformers 4.46.3（约 40MB，复用主环境 torch）"
+      },
+      "模型来源": {
+        "name": "模型来源",
+        "tooltip": "列出 models 下所有可用的 Unlimited-SVG 目录，以及目录里的 xx-int8-convrot.safetensors（量化权重可直读，3.5GB 即可，不必下 6.7GB 官方权重）；新增或删除后刷新页面即可见"
+      },
+      "强制重载模型": {
+        "name": "强制重载模型",
+        "tooltip": "勾上则本次执行前结束常驻进程并重新加载权重；换过权重文件或怀疑显存残留旧模型时用"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "SVG"
+      }
+    }
+  },
+  "NK_AIGC_SaveSVG": {
+    "display_name": "南光AIGC-保存SVG",
+    "description": "接在上游 SVG 输出之后，把矢量源码落盘到 output/svg，可选导出同名 PNG，节点内直接渲染查看效果。",
+    "inputs": {
+      "SVG": {
+        "name": "SVG",
+        "tooltip": "接「南光AIGC-图像转矢量SVG」的输出端 SVG。只提供连线口，不带输入框"
+      },
+      "文件前缀": {
+        "name": "文件前缀",
+        "tooltip": "保存到 output/svg 的文件名前缀。同前缀自动递增编号，不会覆盖已有文件"
+      },
+      "保存文件": {
+        "name": "保存文件",
+        "tooltip": "写入 ComfyUI/output/svg。关闭则只在 temp 留一份预览，输出端路径为空"
+      },
+      "同时导出PNG": {
+        "name": "同时导出PNG",
+        "tooltip": "在 SVG 旁边多存一张同名 PNG 位图，按 PyMuPDF → cairosvg → svglib 自动选后端"
+      },
+      "PNG宽度": {
+        "name": "PNG宽度",
+        "tooltip": "PNG 的像素宽度，高度按 SVG 原始宽高比自动计算"
+      },
+      "PNG背景": {
+        "name": "PNG背景",
+        "tooltip": "PNG 底衬颜色。透明 = 保留 alpha 通道；白/黑 = 铺实色并去掉透明通道"
+      },
+      "容错修复": {
+        "name": "容错修复",
+        "tooltip": "自动剥掉 markdown 代码块标记、补 xmlns 与 XML 声明"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文件路径"
+      }
+    }
+  }
+}
