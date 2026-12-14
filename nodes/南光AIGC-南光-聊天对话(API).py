@@ -38,9 +38,8 @@ SYSTEM_PROMPT = (
 )
 
 
-def _resolve_api_key(api_key: str) -> str:
-    """优先取节点输入框，其次读环境变量。"""
-    key = (api_key or "").strip()
+def _resolve_api_key(api_key) -> str:
+    key = api_key.strip() if isinstance(api_key, str) else ""
     if key:
         return key
     for name in ENV_KEY_NAMES:
@@ -63,8 +62,8 @@ def _audio_to_wav_b64(audio: dict) -> str:
     waveform = audio["waveform"]
     sample_rate = int(audio["sample_rate"])
     if waveform.dim() == 3:
-        waveform = waveform[0]  # [C, S]
-    pcm = (waveform.cpu().numpy().T * 32767.0).astype(np.int16)  # [S, C]
+        waveform = waveform[0]
+    pcm = (waveform.cpu().numpy().T * 32767.0).astype(np.int16)
     channels = pcm.shape[1]
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav_file:
@@ -180,33 +179,30 @@ class NK_AIGC_ChatDialogueAPI:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "api_key": ("STRING", {
-                    "default": "",
-                    "multiline": False,
-                    "password": True,
-                    "tooltip": (
-                        "火山方舟 API Key。留空时自动读取环境变量 "
-                        "ARK_API_KEY / NK_AIGC_API_KEY / VOLC_ARK_API_KEY。"
-                    ),
-                }),
                 "model": (MODEL_PRESETS, {"default": MODEL_PRESETS[0]}),
                 "user_text": ("STRING", {
-                    "default": (
-                        "请根据我提供的素材，写一段面向电商详情页的双语文案，"
-                        "中文在前、英文在后，语气专业且有吸引力。"
-                    ),
+                    "default": "解析图片",
                     "multiline": True,
                     "dynamicPrompts": False,
                 }),
             },
             "optional": {
+                "api_key": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "password": True,
+                    "tooltip": (
+                        "可直接填写，或连接「南光AIGC-API密钥」节点的输出端；"
+                        "留空时读取环境变量 ARK_API_KEY / NK_AIGC_API_KEY / VOLC_ARK_API_KEY。"
+                    ),
+                }),
                 "image": ("IMAGE", {"tooltip": "可选：视觉参考图像"}),
                 "audio": ("AUDIO", {"tooltip": "可选：听觉参考音频（wav 上传）"}),
                 "video": ("VIDEO", {"tooltip": "可选：动态参考视频（需公网 URL）"}),
             },
         }
 
-    def chat(self, api_key, model, user_text, image=None, audio=None, video=None):
+    def chat(self, model, user_text, api_key="", image=None, audio=None, video=None):
         user_text = (user_text or "").strip()
         if not user_text:
             return ("[错误] user_text 不能为空，请描述你希望模型完成的具体任务。",)
@@ -214,7 +210,7 @@ class NK_AIGC_ChatDialogueAPI:
         key = _resolve_api_key(api_key)
         if not key:
             return (
-                "[错误] 未提供 API Key。请在节点 api_key 输入框填写，"
+                "[错误] 未提供 API Key。请填写 api_key，或连接「南光AIGC-API密钥」节点，"
                 "或设置环境变量 ARK_API_KEY。",
             )
 
