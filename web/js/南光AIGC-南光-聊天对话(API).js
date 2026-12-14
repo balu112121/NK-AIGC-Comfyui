@@ -1,4 +1,4 @@
-// web/js/南光AIGC-南光-聊天对话(API).js
+// NK-AIGC-Comfyui/web/js/南光AIGC-南光-聊天对话(API).js
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
@@ -79,7 +79,7 @@ app.registerExtension({
             const result = onNodeCreated?.apply(this, arguments);
             const node = this;
 
-            // api_key 保持原名，仅把输入框显示为密码
+            // 将 api_key 设置为密码框
             const apiKeyWidget = node.widgets?.find((w) => w.name === "api_key");
             if (apiKeyWidget?.inputEl) {
                 apiKeyWidget.inputEl.type = "password";
@@ -87,6 +87,7 @@ app.registerExtension({
                 apiKeyWidget.inputEl.placeholder = "可填写，或连接「南光AIGC-API密钥」输出";
             }
 
+            // 添加测试按钮
             const testBtn = node.addWidget("button", "🔌 测试 API Key", null, async () => {
                 const modelWidget = node.widgets?.find((w) => w.name === "model");
                 const model = modelWidget?.value || "";
