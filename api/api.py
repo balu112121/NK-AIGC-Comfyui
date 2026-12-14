@@ -15,6 +15,7 @@ from server import PromptServer
 PLATFORMS = {
     'deepseek':       {'name': 'DeepSeek (深度求索)',      'url': 'https://api.deepseek.com',                             'defaultModel': 'deepseek-flash'},
     'siliconflow':    {'name': 'SiliconFlow (硅基流动)',  'url': 'https://api.siliconflow.cn/v1',                        'defaultModel': 'zai-org/GLM-5.3-Flash'},
+    'volcano_ark':    {'name': '火山引擎・火山方舟',      'url': 'https://ark.cn-beijing.volces.com/api/v3',            'defaultModel': 'doubao-seed-2-1-lite-260915'},
     'gemini':         {'name': 'Google AI Studio (Gemini)', 'url': 'https://generativelanguage.googleapis.com/v1beta/openai', 'defaultModel': 'gemini-2.5-flash'},
     'dashscope':      {'name': '阿里云百炼 (通义千问)',    'url': 'https://dashscope.aliyuncs.com/compatible-mode/v1',  'defaultModel': 'qwen-vl-max'},
     'openai':         {'name': 'OpenAI 官方',            'url': 'https://api.openai.com/v1',                            'defaultModel': 'gpt-4o'},
