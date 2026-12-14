@@ -1,4 +1,4 @@
-# nodes/南光AIGC-南光-聊天对话(API).py
+# NK-AIGC-Comfyui/nodes/南光AIGC-南光-聊天对话(API).py
 import base64
 import io
 import json
@@ -31,14 +31,15 @@ MODEL_PRESETS = [
 ENV_KEY_NAMES = ("ARK_API_KEY", "NK_AIGC_API_KEY", "VOLC_ARK_API_KEY")
 
 SYSTEM_PROMPT = (
-    "你是一位专业的双语文案与内容理解专家。请综合用户提供的文本、图像、音频或视频内容，"
-    "结合用户在 user_text 中写明的具体需求，进行专业、准确的解答与文案创作。"
+    "你是一位专业的双语文案与内容理解专家。请综合用户提供的参考文本、图像、音频或视频内容，"
+    "结合用户在【对话需求】中写明的具体任务，进行专业、准确的解答与文案创作。"
     "最终输出必须同时包含中文版本与英文版本，两者内容对应、表达自然，"
     "中文在前、英文在后，用清晰的分隔线或标题区分，不要将中英文混杂在同一段落中。"
 )
 
 
 def _resolve_api_key(api_key) -> str:
+    """优先取输入框/连线的值，其次读环境变量。"""
     key = api_key.strip() if isinstance(api_key, str) else ""
     if key:
         return key
@@ -89,9 +90,22 @@ def _extract_video_target(video):
     return None
 
 
-def _build_messages(user_text, image=None, audio=None, video=None):
-    content: list[dict] = [{"type": "text", "text": user_text}]
+def _build_messages(user_text, text, image=None, audio=None, video=None):
+    """构建发送给大模型的消息列表，严格区分需求与参考素材。"""
+    content: list[dict] = []
+    
+    user_text = (user_text or "").strip()
+    text = (text or "").strip()
 
+    # 1. 优先添加用户编辑框里的【对话需求】
+    if user_text:
+        content.append({"type": "text", "text": f"【对话需求】\n{user_text}"})
+
+    # 2. 添加连线传入的【参考文本】
+    if text:
+        content.append({"type": "text", "text": f"【参考文本】\n{text}"})
+
+    # 3. 添加图片素材
     if image is not None:
         try:
             b64 = _tensor_image_to_b64(image)
@@ -102,6 +116,7 @@ def _build_messages(user_text, image=None, audio=None, video=None):
         except Exception as exc:
             content.append({"type": "text", "text": f"\n[图像输入已跳过：{exc}]"})
 
+    # 4. 添加音频素材
     if audio is not None:
         try:
             b64 = _audio_to_wav_b64(audio)
@@ -112,6 +127,7 @@ def _build_messages(user_text, image=None, audio=None, video=None):
         except Exception as exc:
             content.append({"type": "text", "text": f"\n[音频输入已跳过：{exc}]"})
 
+    # 5. 添加视频素材
     if video is not None:
         target = _extract_video_target(video)
         if target and target.startswith(("http://", "https://", "data:")):
@@ -184,9 +200,18 @@ class NK_AIGC_ChatDialogueAPI:
                     "default": "解析图片",
                     "multiline": True,
                     "dynamicPrompts": False,
+                    "tooltip": "填写你的对话需求，例如：请帮我解析图片，或写一段电商文案等。",
                 }),
             },
             "optional": {
+                "text": ("STRING", {
+                    "forceInput": True,
+                    "label": "文本",
+                    "tooltip": "可选：连线传入的参考文本素材，会与需求一起提交。",
+                }),
+                "image": ("IMAGE", {"tooltip": "可选：视觉参考图像"}),
+                "audio": ("AUDIO", {"tooltip": "可选：听觉参考音频（wav 上传）"}),
+                "video": ("VIDEO", {"tooltip": "可选：动态参考视频（需公网 URL）"}),
                 "api_key": ("STRING", {
                     "default": "",
                     "multiline": False,
@@ -196,16 +221,21 @@ class NK_AIGC_ChatDialogueAPI:
                         "留空时读取环境变量 ARK_API_KEY / NK_AIGC_API_KEY / VOLC_ARK_API_KEY。"
                     ),
                 }),
-                "image": ("IMAGE", {"tooltip": "可选：视觉参考图像"}),
-                "audio": ("AUDIO", {"tooltip": "可选：听觉参考音频（wav 上传）"}),
-                "video": ("VIDEO", {"tooltip": "可选：动态参考视频（需公网 URL）"}),
             },
         }
 
-    def chat(self, model, user_text, api_key="", image=None, audio=None, video=None):
-        user_text = (user_text or "").strip()
-        if not user_text:
-            return ("[错误] user_text 不能为空，请描述你希望模型完成的具体任务。",)
+    def chat(
+        self,
+        model,
+        user_text,
+        text="",
+        image=None,
+        audio=None,
+        video=None,
+        api_key="",
+    ):
+        if not (user_text or "").strip() and not (text or "").strip():
+            return ("[错误] 需求与参考文本不能同时为空，请填写 user_text 或连线传入 text。",)
 
         key = _resolve_api_key(api_key)
         if not key:
@@ -215,12 +245,13 @@ class NK_AIGC_ChatDialogueAPI:
             )
 
         try:
-            messages = _build_messages(user_text, image, audio, video)
+            messages = _build_messages(user_text, text, image, audio, video)
             return (_call_ark(key, model, messages),)
         except Exception as exc:
             return (f"[南光AIGC-聊天对话(API)] 调用失败：{exc}",)
 
 
+# ── 前端测试按钮的后端路由 ─────────────────────────────────────
 @PromptServer.instance.routes.post("/nk_aigc/chat/test_key")
 async def nk_aigc_chat_test_key(request):
     try:
@@ -266,6 +297,7 @@ async def nk_aigc_chat_test_key(request):
         return web.json_response({"ok": False, "error": str(exc)}, status=200)
 
 
+# ── 注册映射 ──────────────────────────────────────────────────
 NODE_CLASS_MAPPINGS = {
     "NK_AIGC_ChatDialogueAPI": NK_AIGC_ChatDialogueAPI,
 }
