@@ -51,6 +51,14 @@ PLATFORM_CONFIG = {
         ],
         "note": "与火山引擎共用 Ark 网关；模型广场可任选文本模型，Doubao-Seedream-5.5 为图像生成模型。",
     },
+    "火山引擎・火山方舟": {
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "default_model": "doubao-seed-2-1-lite-260915",
+        "models": [
+            "doubao-seed-2-1-lite-260915",
+        ],
+        "note": "火山引擎・火山方舟专用预设；模型采用 doubao-seed-2-1-lite-260915。",
+    },
     "阿里云百炼（DashScope）": {
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen-plus",
