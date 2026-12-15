@@ -7,9 +7,10 @@
   2. 自动命名、自动分类、自动打标签
   3. 打包保存到 resources/prompt_library（图像 + JSON 索引）
   4. 前端提供资源库面板，可搜索、分类筛选、一键复制正/负提示词、删除条目
-  5. 接入火山方舟平台，API 调用多模态大模型进行图像反推提示词（全中文、总计1000字以内），
-     自动把反推出的正向/负向提示词回填到节点输入框
-  6. 节点执行后把图像以 Base64 回传前端缓存，便于工作流执行后直接反推
+  5. 接入火山方舟平台，API 调用 deepseek-v4-1-flash-economy-261017 进行图像反推提示词
+     （全中文、正负合计 1000 字以内），并自动回填到节点输入框
+  6. 支持「自动反推」开关：开启后运行工作流时自动反推图像提示词并入库
+  7. 节点执行后把图像以 Base64 回传前端缓存，便于工作流执行后直接反推
 
 节点类别：南光AIGC/提示词
 节点名称：南光AIGC-提示词资源库
@@ -209,16 +210,21 @@ def _add_entry(positive: str, negative: str, image_tensor=None,
 
 
 # ══════════════════════════════════════════════════════════════
-# 火山方舟 · 图像反推提示词（中文、总计1000字以内）
+# 火山方舟 · 图像反推提示词（默认 deepseek-v4-1-flash-economy-261017）
 # ══════════════════════════════════════════════════════════════
 _ARK_CHAT_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
-_ARK_DEFAULT_MODEL = "doubao-seed-2-1-lite-260915"
+_ARK_DEFAULT_MODEL = "deepseek-v4-1-flash-economy-261017"
 _ARK_MODEL_PRESETS = [
-    "doubao-seed-2-1-lite-260915",
     "deepseek-v4-1-flash-economy-261017",
 ]
 
 _MAX_TOTAL_CHARS = 1000
+
+# 运行时内存缓存（不写工作流 JSON，不落盘）
+_ARK_RUNTIME_CONFIG = {
+    "api_key": os.environ.get("ARK_API_KEY", ""),
+    "model": _ARK_DEFAULT_MODEL,
+}
 
 _REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
 请根据用户提供的图像，反推出一套可直接用于文生图（如 Stable Diffusion / ComfyUI / 即梦 / 可灵 / 豆包等）的提示词。
@@ -280,6 +286,50 @@ def _enforce_total_char_limit(positive: str, negative: str,
     return positive, negative
 
 
+def _extract_message_content(data: dict) -> str:
+    """兼容 content 为字符串或分段数组两种返回格式。"""
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    msg = choices[0].get("message") or {}
+    content = msg.get("content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "".join(parts)
+    return str(content or "")
+
+
+def _post_ark(body: dict, api_key: str) -> dict:
+    req = urllib.request.Request(
+        _ARK_CHAT_URL,
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body_text = e.read().decode("utf-8", errors="replace")
+        try:
+            msg = json.loads(body_text).get("error", {}).get("message") or body_text
+        except Exception:
+            msg = body_text
+        raise RuntimeError(f"方舟 API HTTP {e.code}: {msg}") from e
+    except Exception as e:
+        raise RuntimeError(f"方舟 API 请求失败: {e}") from e
+
+
 def _ark_reverse_prompt(
     image_tensor,
     api_key: str,
@@ -297,8 +347,12 @@ def _ark_reverse_prompt(
     if extra_instruction.strip():
         user_text += f"\n附加要求：{extra_instruction.strip()}"
 
+    target_model = model or _ARK_DEFAULT_MODEL
+    if "doubao" in target_model.lower():
+        target_model = _ARK_DEFAULT_MODEL
+
     body = {
-        "model": model or _ARK_DEFAULT_MODEL,
+        "model": target_model,
         "messages": [
             {"role": "system", "content": _REVERSE_SYSTEM_PROMPT},
             {
@@ -311,37 +365,17 @@ def _ark_reverse_prompt(
         ],
         "max_tokens": 2048,
         "temperature": 0.3,
-        "thinking": {"type": "disabled"},
     }
 
-    req = urllib.request.Request(
-        _ARK_CHAT_URL,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        method="POST",
-    )
-
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body_text = e.read().decode("utf-8", errors="replace")
-        try:
-            msg = json.loads(body_text).get("error", {}).get("message") or body_text
-        except Exception:
-            msg = body_text
-        raise RuntimeError(f"方舟 API HTTP {e.code}: {msg}") from e
-    except Exception as e:
-        raise RuntimeError(f"方舟 API 请求失败: {e}") from e
+        data = _post_ark({**body, "thinking": {"type": "disabled"}}, api_key)
+    except RuntimeError as err:
+        if "thinking" in str(err).lower() or "400" in str(err):
+            data = _post_ark(body, api_key)
+        else:
+            raise
 
-    content = (
-        data.get("choices", [{}])[0]
-        .get("message", {})
-        .get("content", "")
-    )
+    content = _extract_message_content(data)
     parsed = _extract_json_object(content)
     positive = (parsed.get("positive") or "").strip()
     negative = (parsed.get("negative") or "").strip()
@@ -446,6 +480,37 @@ async def _pl_image(request):
         return web.json_response({"error": str(e)}, status=500)
 
 
+async def _pl_set_config(request):
+    """前端保存 API Key / 模型时同步到后端内存，供自动反推兜底使用。"""
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "无效的 JSON"}, status=400)
+
+    api_key = (payload.get("api_key") or "").strip()
+    model = (payload.get("model") or _ARK_DEFAULT_MODEL).strip()
+    if "doubao" in model.lower():
+        model = _ARK_DEFAULT_MODEL
+
+    if api_key:
+        _ARK_RUNTIME_CONFIG["api_key"] = api_key
+    if model:
+        _ARK_RUNTIME_CONFIG["model"] = model
+
+    return web.json_response({
+        "ok": True,
+        "configured": bool(_ARK_RUNTIME_CONFIG["api_key"]),
+        "model": _ARK_RUNTIME_CONFIG["model"],
+    })
+
+
+async def _pl_get_config(_request):
+    return web.json_response({
+        "configured": bool(_ARK_RUNTIME_CONFIG["api_key"]),
+        "model": _ARK_RUNTIME_CONFIG["model"],
+    })
+
+
 async def _pl_reverse(request):
     try:
         payload = await request.json()
@@ -456,6 +521,16 @@ async def _pl_reverse(request):
     api_key = (payload.get("api_key") or "").strip()
     model = (payload.get("model") or _ARK_DEFAULT_MODEL).strip()
     extra = (payload.get("extra_instruction") or "").strip()
+
+    if "doubao" in model.lower():
+        model = _ARK_DEFAULT_MODEL
+
+    # 如果前端没传 key，回退使用后端内存缓存的 key
+    if not api_key:
+        api_key = _ARK_RUNTIME_CONFIG.get("api_key", "")
+    else:
+        _ARK_RUNTIME_CONFIG["api_key"] = api_key
+    _ARK_RUNTIME_CONFIG["model"] = model or _ARK_DEFAULT_MODEL
 
     if not data_url:
         return web.json_response(
@@ -480,7 +555,7 @@ async def _pl_reverse(request):
         result = await asyncio.to_thread(
             _ark_reverse_prompt, tensor, api_key, model, extra
         )
-        return web.json_response({"ok": True, **result})
+        return web.json_response({"ok": True, "model": model, **result})
     except Exception as e:
         return web.json_response({"ok": False, "error": str(e)}, status=200)
 
@@ -489,7 +564,6 @@ async def _pl_ark_models(_request):
     return web.json_response({"models": _ARK_MODEL_PRESETS})
 
 
-# 同时注册两套前缀，避免启动器/代理挂载在 /api 下导致 404
 for _prefix in ("/nk_aigc/prompt_library", "/api/nk_aigc/prompt_library"):
     routes.get(f"{_prefix}/list")(_pl_list)
     routes.post(f"{_prefix}/delete")(_pl_delete)
@@ -497,6 +571,8 @@ for _prefix in ("/nk_aigc/prompt_library", "/api/nk_aigc/prompt_library"):
     routes.get(f"{_prefix}/image")(_pl_image)
     routes.post(f"{_prefix}/reverse")(_pl_reverse)
     routes.get(f"{_prefix}/ark_models")(_pl_ark_models)
+    routes.post(f"{_prefix}/config")(_pl_set_config)
+    routes.get(f"{_prefix}/config")(_pl_get_config)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -522,6 +598,7 @@ class NK_AIGC_PromptLibrary:
                 "分类": ("STRING", {"multiline": False, "default": "自动"}),
                 "标签": ("STRING", {"multiline": False, "default": ""}),
                 "自动入库": ("BOOLEAN", {"default": True}),
+                "自动反推": ("BOOLEAN", {"default": False}),
                 "反推附加要求": ("STRING", {"multiline": False, "default": ""}),
             },
         }
@@ -534,12 +611,13 @@ class NK_AIGC_PromptLibrary:
 
     def save_to_library(self, 正向提示词="", 负向提示词="", 图像=None,
                         条目名称="", 分类="自动", 标签="", 自动入库=True,
-                        反推附加要求=""):
+                        自动反推=False, 反推附加要求=""):
         ui = {
             "prompt_library": {
                 "saved": False,
                 "entry": None,
                 "image_base64": "",
+                "auto_reversed": False,
             }
         }
 
@@ -548,6 +626,27 @@ class NK_AIGC_PromptLibrary:
                 ui["prompt_library"]["image_base64"] = _tensor_to_data_url(图像)
             except Exception as e:
                 print(f"[NK-AIGC] 提示词资源库图像转 Base64 失败: {e}")
+
+        # 后端自动反推兜底：
+        # 若前端尚未反推（例如直接通过 /prompt API 提交），且开启「自动反推」、有图像、正向提示词为空
+        if 自动反推 and 图像 is not None and not (正向提示词 or "").strip():
+            api_key = _ARK_RUNTIME_CONFIG.get("api_key") or os.environ.get("ARK_API_KEY", "")
+            model = _ARK_RUNTIME_CONFIG.get("model") or _ARK_DEFAULT_MODEL
+            if api_key:
+                try:
+                    result = _ark_reverse_prompt(图像, api_key, model, 反推附加要求 or "")
+                    正向提示词 = result.get("positive", "")
+                    负向提示词 = result.get("negative", "")
+                    ui["prompt_library"]["auto_reversed"] = True
+                    print(f"[NK-AIGC] 后端自动反推完成（{model}）")
+                except Exception as e:
+                    print(f"[NK-AIGC] 后端自动反推失败: {e}")
+                    ui["prompt_library"]["auto_reverse_error"] = str(e)
+            else:
+                print(
+                    "[NK-AIGC] 已开启「自动反推」，但后端未收到 API Key。"
+                    "请先在前端点击「设置方舟 API Key」保存一次。"
+                )
 
         if 自动入库:
             try:
