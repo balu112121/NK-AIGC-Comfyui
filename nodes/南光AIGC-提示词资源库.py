@@ -218,7 +218,7 @@ _ARK_MODEL_PRESETS = [
     "deepseek-v4-1-flash-economy-261017",
 ]
 
-_MAX_TOTAL_CHARS = 1000  # 正向 + 负向合计最大字数
+_MAX_TOTAL_CHARS = 1000
 
 _REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
 请根据用户提供的图像，反推出一套可直接用于文生图（如 Stable Diffusion / ComfyUI / 即梦 / 可灵 / 豆包等）的提示词。
@@ -234,7 +234,6 @@ _REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
 
 
 def _extract_json_object(text: str) -> dict:
-    """从模型回复中稳健地提取 JSON 对象。"""
     raw = (text or "").strip()
     if not raw:
         return {}
@@ -262,7 +261,6 @@ def _extract_json_object(text: str) -> dict:
 
 def _enforce_total_char_limit(positive: str, negative: str,
                               max_total: int = _MAX_TOTAL_CHARS) -> tuple[str, str]:
-    """确保正向+负向总长度 <= max_total，优先保留负向最多 300 字，其余留给正向。"""
     positive = (positive or "").strip()
     negative = (negative or "").strip()
 
@@ -288,7 +286,6 @@ def _ark_reverse_prompt(
     model: str = _ARK_DEFAULT_MODEL,
     extra_instruction: str = "",
 ) -> dict:
-    """调用火山方舟多模态模型，返回 {'positive': str, 'negative': str}（全中文、<=1000字）。"""
     if not api_key:
         raise RuntimeError("未填写火山方舟 API Key。")
 
@@ -312,7 +309,6 @@ def _ark_reverse_prompt(
                 ],
             },
         ],
-        # 中文 1000 字约需 1200~1500 tokens，提高到 2048 防止半途截断 JSON
         "max_tokens": 2048,
         "temperature": 0.3,
         "thinking": {"type": "disabled"},
@@ -356,26 +352,22 @@ def _ark_reverse_prompt(
     if not positive:
         raise RuntimeError(f"模型返回内容无法解析为提示词：{content[:300]}")
 
-    # 代码兜底：严格保证合计 <= 1000 字
     positive, negative = _enforce_total_char_limit(positive, negative, _MAX_TOTAL_CHARS)
-
     return {"positive": positive, "negative": negative}
 
 
 # ══════════════════════════════════════════════════════════════
-# HTTP 路由（前端资源库面板调用）
+# HTTP 路由（同时注册 /nk_aigc/... 与 /api/nk_aigc/... 双前缀）
 # ══════════════════════════════════════════════════════════════
 routes = PromptServer.instance.routes
 
 
-@routes.get("/nk_aigc/prompt_library/list")
 async def _pl_list(_request):
     with _LOCK:
         items = _load_index()
     return web.json_response({"items": items})
 
 
-@routes.post("/nk_aigc/prompt_library/delete")
 async def _pl_delete(request):
     try:
         payload = await request.json()
@@ -405,7 +397,6 @@ async def _pl_delete(request):
     return web.json_response({"ok": True})
 
 
-@routes.post("/nk_aigc/prompt_library/update")
 async def _pl_update(request):
     try:
         payload = await request.json()
@@ -438,7 +429,6 @@ async def _pl_update(request):
         return web.json_response({"ok": True, "item": target})
 
 
-@routes.get("/nk_aigc/prompt_library/image")
 async def _pl_image(request):
     rel = request.query.get("path", "")
     if not rel:
@@ -456,12 +446,7 @@ async def _pl_image(request):
         return web.json_response({"error": str(e)}, status=500)
 
 
-@routes.post("/nk_aigc/prompt_library/reverse")
 async def _pl_reverse(request):
-    """
-    接收前端上传的图像（data:image/png;base64,...）+ api_key + model，
-    调用火山方舟反推中文提示词（<=1000字），返回 {positive, negative}。
-    """
     try:
         payload = await request.json()
     except Exception:
@@ -500,10 +485,18 @@ async def _pl_reverse(request):
         return web.json_response({"ok": False, "error": str(e)}, status=200)
 
 
-@routes.get("/nk_aigc/prompt_library/ark_models")
 async def _pl_ark_models(_request):
-    """返回可用的模型预设列表，前端下拉框动态取用。"""
     return web.json_response({"models": _ARK_MODEL_PRESETS})
+
+
+# 同时注册两套前缀，避免启动器/代理挂载在 /api 下导致 404
+for _prefix in ("/nk_aigc/prompt_library", "/api/nk_aigc/prompt_library"):
+    routes.get(f"{_prefix}/list")(_pl_list)
+    routes.post(f"{_prefix}/delete")(_pl_delete)
+    routes.post(f"{_prefix}/update")(_pl_update)
+    routes.get(f"{_prefix}/image")(_pl_image)
+    routes.post(f"{_prefix}/reverse")(_pl_reverse)
+    routes.get(f"{_prefix}/ark_models")(_pl_ark_models)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -550,7 +543,6 @@ class NK_AIGC_PromptLibrary:
             }
         }
 
-        # 无论是否自动入库，都把图像以 Base64 回传前端，供「图像反推」直接使用
         if 图像 is not None:
             try:
                 ui["prompt_library"]["image_base64"] = _tensor_to_data_url(图像)
@@ -584,9 +576,6 @@ class NK_AIGC_PromptLibrary:
         }
 
 
-# ══════════════════════════════════════════════════════════════
-# 节点注册映射
-# ══════════════════════════════════════════════════════════════
 NODE_CLASS_MAPPINGS = {
     "NK_AIGC_PromptLibrary": NK_AIGC_PromptLibrary,
 }
