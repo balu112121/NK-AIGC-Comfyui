@@ -46,7 +46,7 @@ function toast(msg, kind = "info") {
     el.textContent = msg;
     el.style.opacity = "1";
     clearTimeout(el._timer);
-    el._timer = setTimeout(() => { el.style.opacity = "0"; }, 2400);
+    el._timer = setTimeout(() => { el.style.opacity = "0"; }, 2600);
 }
 
 function escapeHtml(s) {
@@ -438,48 +438,174 @@ function ensureArkKeyDialog() {
     return dlg;
 }
 
-// ── 从节点的「图像」widget 拿 PNG 的 Data URL ─────────────
-async function tensorWidgetToDataUrl(node) {
-    const imgWidget = node.widgets?.find(w => w.name === "图像");
-    if (!imgWidget) return "";
+// ══════════════════════════════════════════════════════════
+// 图像获取（支持 forceInput 端口追踪上游节点）
+// ══════════════════════════════════════════════════════════
+const nodeImageCache = new Map(); // nodeId -> dataUrl
 
-    const val = imgWidget.value;
+async function fetchUrlAsDataUrl(url) {
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) return "";
+        const blob = await resp.blob();
+        return await new Promise((resolve) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(fr.result);
+            fr.readAsDataURL(blob);
+        });
+    } catch (e) {
+        return "";
+    }
+}
 
-    // 情况 A：值已经是 data URL
-    if (typeof val === "string" && val.startsWith("data:image")) return val;
+async function fetchViewImageAsDataUrl(filename, subfolder = "", type = "input") {
+    const url = `/view?filename=${encodeURIComponent(filename)}&subfolder=${encodeURIComponent(subfolder || "")}&type=${encodeURIComponent(type || "input")}`;
+    return await fetchUrlAsDataUrl(url);
+}
 
-    // 情况 B：值是一个 ComfyUI 图像描述对象 {filename, subfolder, type}
-    if (val && typeof val === "object" && val.filename) {
-        const url = `/view?filename=${encodeURIComponent(val.filename)}&subfolder=${encodeURIComponent(val.subfolder || "")}&type=${encodeURIComponent(val.type || "temp")}`;
-        try {
-            const resp = await fetch(url);
-            if (!resp.ok) return "";
-            const blob = await resp.blob();
-            return await new Promise((resolve) => {
-                const fr = new FileReader();
-                fr.onload = () => resolve(fr.result);
-                fr.readAsDataURL(blob);
-            });
-        } catch (e) {
-            console.warn("[NK-AIGC] 读取图像失败", e);
-            return "";
+async function resolveImageValue(val) {
+    if (!val) return "";
+
+    // 1) data URL
+    if (typeof val === "string" && val.startsWith("data:image")) {
+        return val;
+    }
+
+    // 2) http/https/blob 地址
+    if (typeof val === "string" && /^(https?:|blob:)/i.test(val)) {
+        return await fetchUrlAsDataUrl(val);
+    }
+
+    // 3) ComfyUI 图像对象 {filename, subfolder, type}
+    if (typeof val === "object" && val.filename) {
+        const candidates = [];
+        if (val.type) candidates.push(val.type);
+        candidates.push("input", "output", "temp");
+
+        for (const t of candidates) {
+            const d = await fetchViewImageAsDataUrl(val.filename, val.subfolder || "", t);
+            if (d) return d;
+        }
+        return "";
+    }
+
+    // 4) 纯字符串文件名（如 "1768547994272.jpg" 或 "sub/xxx.png"）
+    if (typeof val === "string" && val.trim()) {
+        let raw = val.trim();
+        raw = raw.replace(/^\[(input|output|temp)\]\s*/i, "");
+
+        let subfolder = "";
+        let filename = raw;
+        if (raw.includes("/")) {
+            const idx = raw.lastIndexOf("/");
+            subfolder = raw.slice(0, idx);
+            filename = raw.slice(idx + 1);
+        }
+
+        for (const t of ["input", "output", "temp"]) {
+            const d = await fetchViewImageAsDataUrl(filename, subfolder, t);
+            if (d) return d;
+        }
+        return "";
+    }
+
+    return "";
+}
+
+async function resolveUpstreamImageDataUrl(node, depth = 0, visited = new Set()) {
+    if (!node || depth > 5) return "";
+    if (visited.has(node.id)) return "";
+    visited.add(node.id);
+
+    // 1) 上游节点预览图 imgs
+    if (Array.isArray(node.imgs) && node.imgs.length > 0) {
+        const idx = typeof node.imageIndex === "number" ? node.imageIndex : 0;
+        const imgObj = node.imgs[idx] || node.imgs[0];
+        const src = imgObj?.src || imgObj?.currentSrc || "";
+        if (src) {
+            const d = await resolveImageValue(src);
+            if (d) return d;
         }
     }
 
-    // 情况 C：值就是一个 URL 字符串（http/https）
-    if (typeof val === "string" && /^https?:\/\//i.test(val)) {
-        try {
-            const resp = await fetch(val);
-            if (!resp.ok) return "";
-            const blob = await resp.blob();
-            return await new Promise((resolve) => {
-                const fr = new FileReader();
-                fr.onload = () => resolve(fr.result);
-                fr.readAsDataURL(blob);
-            });
-        } catch (e) {
-            return "";
+    // 2) 上游节点 widgets 里找常见图像字段
+    const candidateWidgets = [
+        "image", "filename", "file", "path", "image_path",
+        "图像", "图片", "文件", "文件名", "图库目录", "选中图像", "选中图片",
+    ];
+    if (Array.isArray(node.widgets)) {
+        for (const wName of candidateWidgets) {
+            const w = node.widgets.find(w => w.name === wName);
+            if (w && w.value != null) {
+                const d = await resolveImageValue(w.value);
+                if (d) return d;
+            }
         }
+        for (const w of node.widgets) {
+            const v = w?.value;
+            if (typeof v === "string") {
+                if (v.startsWith("data:image") || /\.(png|jpe?g|webp|bmp|gif)(\?|$)/i.test(v)) {
+                    const d = await resolveImageValue(v);
+                    if (d) return d;
+                }
+            } else if (v && typeof v === "object" && v.filename) {
+                const d = await resolveImageValue(v);
+                if (d) return d;
+            }
+        }
+    }
+
+    // 3) 中转节点继续往上找
+    if (Array.isArray(node.inputs)) {
+        for (const inp of node.inputs) {
+            if (!inp || inp.link == null) continue;
+            const isImageLike = /图像|image|img|mask/i.test(inp.name || inp.type || "");
+            if (!isImageLike) continue;
+
+            const link = app.graph?.links?.[inp.link]
+                || (app.graph?.links?.get ? app.graph.links.get(inp.link) : null);
+            if (!link) continue;
+
+            const upstream = app.graph.getNodeById?.(link.origin_id)
+                || app.graph._nodes?.find(n => n.id === link.origin_id);
+            if (!upstream) continue;
+
+            const d = await resolveUpstreamImageDataUrl(upstream, depth + 1, visited);
+            if (d) return d;
+        }
+    }
+
+    return "";
+}
+
+async function tensorWidgetToDataUrl(node) {
+    // 1. 优先追踪「图像」输入端口的上游连接
+    const input = node.inputs?.find(i => i.name === "图像" || /image/i.test(i.name || ""));
+    if (input && input.link != null) {
+        const link = app.graph?.links?.[input.link]
+            || (app.graph?.links?.get ? app.graph.links.get(input.link) : null);
+        if (link) {
+            const upstream = app.graph.getNodeById?.(link.origin_id)
+                || app.graph._nodes?.find(n => n.id === link.origin_id);
+            if (upstream) {
+                const d = await resolveUpstreamImageDataUrl(upstream, 0, new Set());
+                if (d) return d;
+            }
+        }
+    }
+
+    // 2. 兼容非 forceInput 情况
+    if (Array.isArray(node.widgets)) {
+        const imgWidget = node.widgets.find(w => w.name === "图像" || w.name === "image");
+        if (imgWidget) {
+            const d = await resolveImageValue(imgWidget.value);
+            if (d) return d;
+        }
+    }
+
+    // 3. 后备：上次执行缓存的 base64
+    if (nodeImageCache.has(node.id)) {
+        return nodeImageCache.get(node.id) || "";
     }
 
     return "";
@@ -496,16 +622,17 @@ async function doReversePrompt(node) {
         return;
     }
 
+    toast("⏳ 正在读取图像...", "info");
     const dataUrl = await tensorWidgetToDataUrl(node);
     if (!dataUrl) {
-        toast("⚠️ 请先把图像接入节点的「图像」端口，再点反推", "error");
+        toast("⚠️ 请先把图像接入节点的「图像」端口，再点反推（生成类节点请先运行一次工作流）", "error");
         return;
     }
 
     const extraWidget = node.widgets?.find(w => w.name === "反推附加要求");
     const extra = (extraWidget?.value || "").trim();
 
-    toast("⏳ 正在调用火山方舟反推提示词...", "info");
+    toast("⏳ 正在调用火山方舟反推中文提示词（<=1000字）...", "info");
 
     try {
         const resp = await fetch(`${LIB_BASE}/reverse`, {
@@ -524,28 +651,29 @@ async function doReversePrompt(node) {
             return;
         }
 
+        const positive = data.positive || "";
+        const negative = data.negative || "";
+
         // 自动填入「正向提示词」「负向提示词」两个 widget
         const posWidget = node.widgets?.find(w => w.name === "正向提示词");
         const negWidget = node.widgets?.find(w => w.name === "负向提示词");
         if (posWidget) {
-            posWidget.value = data.positive || "";
-            // 部分版本 widget 需要触发回调才会刷新显示
+            posWidget.value = positive;
             try { posWidget.callback?.(posWidget.value); } catch (e) {}
         }
         if (negWidget) {
-            negWidget.value = data.negative || "";
+            negWidget.value = negative;
             try { negWidget.callback?.(negWidget.value); } catch (e) {}
         }
 
-        // 触发节点与画布重绘
         try { node.setDirtyCanvas?.(true, true); } catch (e) {}
         try { app.graph?.setDirtyCanvas?.(true, true); } catch (e) {}
         try { app.graph?.change?.(); } catch (e) {}
 
-        const posLen = (data.positive || "").length;
-        const negLen = (data.negative || "").length;
+        const posLen = positive.length;
+        const negLen = negative.length;
         toast(
-            `✅ 反推完成（${arkState.model}）\n正向 ${posLen} 字符 / 负向 ${negLen} 字符，已自动填入输入框`,
+            `✅ 反推完成（${arkState.model}）\n中文正向 ${posLen} 字 / 负向 ${negLen} 字（共 ${posLen + negLen}/1000 字），已自动填入输入框`,
             "success"
         );
     } catch (e) {
@@ -603,22 +731,26 @@ app.registerExtension({
                 values: arkState.models,
             });
 
-            this.addWidget("button", "🔍 图像反推提示词", null, () => {
+            this.addWidget("button", "🔍 图像反推提示词(中文)", null, () => {
                 doReversePrompt(this);
             });
 
-            // 初始宽度
             const size = this.computeSize();
             this.setSize([Math.max(size[0], 420), size[1]]);
 
             return r;
         };
 
-        // 节点执行后：接收 Python 返回的 UI 数据 → 弹提示
+        // 节点执行后：接收 Python 返回的 UI 数据 → 弹提示 + 缓存 Base64 图像
         const onExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (message) {
             if (onExecuted) onExecuted.apply(this, arguments);
             const pl = message?.prompt_library;
+
+            if (pl?.image_base64) {
+                nodeImageCache.set(this.id, pl.image_base64);
+            }
+
             if (pl?.saved) {
                 const name = pl.entry?.name || "未命名";
                 const cat = pl.entry?.category || "";
