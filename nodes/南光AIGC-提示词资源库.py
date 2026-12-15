@@ -7,8 +7,9 @@
   2. 自动命名、自动分类、自动打标签
   3. 打包保存到 resources/prompt_library（图像 + JSON 索引）
   4. 前端提供资源库面板，可搜索、分类筛选、一键复制正/负提示词、删除条目
-  5. 接入火山方舟平台，API 调用多模态大模型进行图像反推提示词，
+  5. 接入火山方舟平台，API 调用多模态大模型进行图像反推提示词（全中文、总计1000字以内），
      自动把反推出的正向/负向提示词回填到节点输入框
+  6. 节点执行后把图像以 Base64 回传前端缓存，便于工作流执行后直接反推
 
 节点类别：南光AIGC/提示词
 节点名称：南光AIGC-提示词资源库
@@ -72,18 +73,18 @@ def _save_index(items: list):
 # 自动分类 / 自动命名
 # ══════════════════════════════════════════════════════════════
 _CATEGORY_KEYWORDS = [
-    ("人物肖像", ["portrait", "人像", "肖像", "少女", "女人", "男人", "girl", "woman", "man", "face", "脸部", "人物", "角色"]),
-    ("风景自然", ["landscape", "风景", "山脉", "海", "森林", "sunset", "sunrise", "mountain", "forest", "scenery", "自然", "海边", "天空"]),
-    ("动漫二次元", ["anime", "动漫", "二次元", "manga", "卡通", "cartoon", "chibi", "二次元"]),
-    ("产品电商", ["product", "产品", "包装", "package", "bottle", "瓶", "commercial", "电商", "广告", "海报"]),
-    ("插画手绘", ["illustration", "插画", "手绘", "drawing", "watercolor", "水彩", "sketch", "素描"]),
-    ("3D渲染", ["3d", "c4d", "blender", "octane", "渲染", "render", "三维"]),
-    ("摄影写实", ["photo", "摄影", "photograph", "camera", "镜头", "bokeh", "写实", "realistic", "胶片"]),
-    ("建筑室内", ["architecture", "建筑", "interior", "室内", "house", "building", "room", "客厅", "卧室"]),
-    ("动物", ["animal", "动物", "cat", "猫", "dog", "狗", "bird", "鸟", "pet", "萌宠"]),
-    ("美食", ["food", "美食", "dish", "菜", "cake", "蛋糕", "cuisine", "甜品"]),
-    ("科幻未来", ["sci-fi", "科幻", "cyber", "赛博", "futuristic", "未来", "space", "太空", "机甲"]),
-    ("国风古风", ["chinese", "国风", "古风", "汉服", "水墨", "ink", "oriental", "水墨画", "仙侠"]),
+    ("人物肖像", ["portrait", "人像", "肖像", "少女", "女人", "男人", "女孩", "男孩", "girl", "woman", "man", "face", "脸部", "人物", "角色", "写真", "证件照"]),
+    ("风景自然", ["landscape", "风景", "山脉", "海", "森林", "sunset", "sunrise", "mountain", "forest", "scenery", "自然", "海边", "天空", "晚霞", "草原"]),
+    ("动漫二次元", ["anime", "动漫", "二次元", "manga", "卡通", "cartoon", "chibi", "插画风", "日漫"]),
+    ("产品电商", ["product", "产品", "包装", "package", "bottle", "瓶", "commercial", "电商", "广告", "海报", "主图", "详情页"]),
+    ("插画手绘", ["illustration", "插画", "手绘", "drawing", "watercolor", "水彩", "sketch", "素描", "油画", "水墨插画"]),
+    ("3D渲染", ["3d", "c4d", "blender", "octane", "渲染", "render", "三维", "黏土", "盲盒"]),
+    ("摄影写实", ["photo", "摄影", "photograph", "camera", "镜头", "bokeh", "写实", "realistic", "胶片", "纪实", "棚拍"]),
+    ("建筑室内", ["architecture", "建筑", "interior", "室内", "house", "building", "room", "客厅", "卧室", "中式建筑"]),
+    ("动物", ["animal", "动物", "cat", "猫", "dog", "狗", "bird", "鸟", "pet", "萌宠", "熊猫"]),
+    ("美食", ["food", "美食", "dish", "菜", "cake", "蛋糕", "cuisine", "甜品", "咖啡", "饮品"]),
+    ("科幻未来", ["sci-fi", "科幻", "cyber", "赛博", "futuristic", "未来", "space", "太空", "机甲", "飞船"]),
+    ("国风古风", ["chinese", "国风", "古风", "汉服", "水墨", "ink", "oriental", "水墨画", "仙侠", "古装", "唐装"]),
 ]
 
 _UNCLASSIFIED = "未分类"
@@ -110,13 +111,10 @@ def _auto_name(positive: str, negative: str) -> str:
 
 
 # ══════════════════════════════════════════════════════════════
-# 图像保存
+# 图像保存 / 转 Base64
 # ══════════════════════════════════════════════════════════════
-def _save_image(image_tensor) -> str:
-    """保存 IMAGE 张量为 PNG，返回相对 _LIBRARY_DIR 的路径。"""
-    if image_tensor is None:
-        return ""
-
+def _tensor_to_data_url(image_tensor) -> str:
+    """把 ComfyUI IMAGE 张量转成 data:image/png;base64,... 形式的 Data URL。"""
     try:
         if isinstance(image_tensor, torch.Tensor):
             arr = image_tensor.detach().cpu().numpy()
@@ -143,15 +141,34 @@ def _save_image(image_tensor) -> str:
     arr = np.clip(arr.astype(np.float32), 0.0, 1.0) * 255.0
     arr = arr.astype(np.uint8)
 
-    if arr.shape[2] == 4:
-        img = Image.fromarray(arr, mode="RGBA")
-    else:
-        img = Image.fromarray(arr[:, :, :3], mode="RGB")
+    mode = "RGBA" if arr.shape[2] == 4 else "RGB"
+    img = Image.fromarray(arr, mode=mode)
 
-    _ensure_dirs()
-    filename = f"{uuid.uuid4().hex}.png"
-    img.save(_IMAGES_DIR / filename, "PNG")
-    return f"images/{filename}"
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
+def _save_image(image_tensor) -> str:
+    """保存 IMAGE 张量为 PNG，返回相对 _LIBRARY_DIR 的路径。"""
+    if image_tensor is None:
+        return ""
+
+    data_url = _tensor_to_data_url(image_tensor)
+    if not data_url:
+        return ""
+
+    try:
+        b64_part = data_url.split(",", 1)[1]
+        raw = base64.b64decode(b64_part)
+        _ensure_dirs()
+        filename = f"{uuid.uuid4().hex}.png"
+        (_IMAGES_DIR / filename).write_bytes(raw)
+        return f"images/{filename}"
+    except Exception as e:
+        print(f"[NK-AIGC] 提示词资源库保存图像失败: {e}")
+        return ""
 
 
 # ══════════════════════════════════════════════════════════════
@@ -192,7 +209,7 @@ def _add_entry(positive: str, negative: str, image_tensor=None,
 
 
 # ══════════════════════════════════════════════════════════════
-# 火山方舟 · 图像反推提示词
+# 火山方舟 · 图像反推提示词（中文、总计1000字以内）
 # ══════════════════════════════════════════════════════════════
 _ARK_CHAT_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
 _ARK_DEFAULT_MODEL = "doubao-seed-2-1-lite-260915"
@@ -201,52 +218,19 @@ _ARK_MODEL_PRESETS = [
     "deepseek-v4-1-flash-economy-261017",
 ]
 
-# 系统提示词：要求模型输出严格的 JSON，便于前端解析
-_REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
-请根据用户提供的图像，反推出一套可直接用于文生图（如 Stable Diffusion / ComfyUI）的提示词。
+_MAX_TOTAL_CHARS = 1000  # 正向 + 负向合计最大字数
 
-要求：
-1. 正向提示词用英文，逗号分隔，覆盖主体、外貌、服装、动作、场景、光线、构图、风格、画质等维度，控制在 150 个英文单词以内。
-2. 负向提示词用英文，逗号分隔，列出该图最可能出现的缺陷（如 lowres, bad anatomy, blurry, watermark, text, extra fingers 等），控制在 60 个英文单词以内。
-3. 只输出一个 JSON 对象，不要输出任何解释、Markdown 代码块或额外文字，格式严格如下：
+_REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
+请根据用户提供的图像，反推出一套可直接用于文生图（如 Stable Diffusion / ComfyUI / 即梦 / 可灵 / 豆包等）的提示词。
+
+严格要求：
+1. 正向提示词和负向提示词必须【全部使用中文】生成，不要输出英文提示词（专业缩写如 4K、8K、HDR、RGB 等可保留）。
+2. 正向提示词用中文自然语言或中文逗号分隔，覆盖主体、外貌、服装、动作、场景、光线、构图、风格、画质等维度。
+3. 负向提示词用中文，列出该图最可能出现的缺陷（如：低画质、模糊、畸形、多余手指、水印、文字、过曝、噪点等）。
+4. 字数硬性限制：正向提示词与负向提示词合计不超过 1000 个汉字/字符（正向建议 600~750 字，负向建议 100~250 字）。
+5. 只输出一个 JSON 对象，不要输出任何解释、Markdown 代码块或额外文字，格式严格如下：
 {"positive":"...","negative":"..."}
 """
-
-
-def _tensor_to_data_url(image_tensor) -> str:
-    """把 ComfyUI IMAGE 张量转成 data:image/png;base64,... 形式的 Data URL。"""
-    try:
-        if isinstance(image_tensor, torch.Tensor):
-            arr = image_tensor.detach().cpu().numpy()
-        else:
-            arr = np.asarray(image_tensor)
-    except Exception:
-        return ""
-
-    if arr.ndim == 4:
-        arr = arr[0]
-    if arr.ndim != 3:
-        return ""
-
-    if arr.shape[2] not in (1, 3, 4):
-        if arr.shape[0] in (1, 3, 4):
-            arr = np.transpose(arr, (1, 2, 0))
-        else:
-            return ""
-
-    if arr.shape[2] == 1:
-        arr = np.repeat(arr, 3, axis=2)
-
-    arr = np.clip(arr.astype(np.float32), 0.0, 1.0) * 255.0
-    arr = arr.astype(np.uint8)
-
-    mode = "RGBA" if arr.shape[2] == 4 else "RGB"
-    img = Image.fromarray(arr, mode=mode)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"data:image/png;base64,{b64}"
 
 
 def _extract_json_object(text: str) -> dict:
@@ -276,13 +260,35 @@ def _extract_json_object(text: str) -> dict:
     return {}
 
 
+def _enforce_total_char_limit(positive: str, negative: str,
+                              max_total: int = _MAX_TOTAL_CHARS) -> tuple[str, str]:
+    """确保正向+负向总长度 <= max_total，优先保留负向最多 300 字，其余留给正向。"""
+    positive = (positive or "").strip()
+    negative = (negative or "").strip()
+
+    if len(positive) + len(negative) <= max_total:
+        return positive, negative
+
+    neg_limit = min(len(negative), 300)
+    pos_limit = max(0, max_total - neg_limit)
+
+    if len(positive) > pos_limit:
+        positive = positive[:pos_limit].rstrip("，,、。；; ")
+
+    remain = max_total - len(positive)
+    if len(negative) > remain:
+        negative = negative[:max(0, remain)].rstrip("，,、。；; ")
+
+    return positive, negative
+
+
 def _ark_reverse_prompt(
     image_tensor,
     api_key: str,
     model: str = _ARK_DEFAULT_MODEL,
     extra_instruction: str = "",
 ) -> dict:
-    """调用火山方舟多模态模型，返回 {'positive': str, 'negative': str}。"""
+    """调用火山方舟多模态模型，返回 {'positive': str, 'negative': str}（全中文、<=1000字）。"""
     if not api_key:
         raise RuntimeError("未填写火山方舟 API Key。")
 
@@ -290,7 +296,7 @@ def _ark_reverse_prompt(
     if not data_url:
         raise RuntimeError("没有可用的图像输入，请把图像接入节点的「图像」端口。")
 
-    user_text = "请反推这张图像的 AI 绘画提示词，严格按系统要求输出 JSON。"
+    user_text = "请用中文反推这张图像的 AI 绘画提示词（正向和负向都用中文，合计不超过1000字），严格按系统要求输出 JSON。"
     if extra_instruction.strip():
         user_text += f"\n附加要求：{extra_instruction.strip()}"
 
@@ -306,7 +312,8 @@ def _ark_reverse_prompt(
                 ],
             },
         ],
-        "max_tokens": 1024,
+        # 中文 1000 字约需 1200~1500 tokens，提高到 2048 防止半途截断 JSON
+        "max_tokens": 2048,
         "temperature": 0.3,
         "thinking": {"type": "disabled"},
     }
@@ -348,6 +355,9 @@ def _ark_reverse_prompt(
 
     if not positive:
         raise RuntimeError(f"模型返回内容无法解析为提示词：{content[:300]}")
+
+    # 代码兜底：严格保证合计 <= 1000 字
+    positive, negative = _enforce_total_char_limit(positive, negative, _MAX_TOTAL_CHARS)
 
     return {"positive": positive, "negative": negative}
 
@@ -450,7 +460,7 @@ async def _pl_image(request):
 async def _pl_reverse(request):
     """
     接收前端上传的图像（data:image/png;base64,...）+ api_key + model，
-    调用火山方舟反推提示词，返回 {positive, negative}。
+    调用火山方舟反推中文提示词（<=1000字），返回 {positive, negative}。
     """
     try:
         payload = await request.json()
@@ -503,7 +513,7 @@ class NK_AIGC_PromptLibrary:
     """
     南光AIGC-提示词资源库
     子节点：把正向提示词 / 负向提示词 / 生成图像自动入库并管理，
-    同时支持通过火山方舟多模态模型进行图像反推提示词。
+    同时支持通过火山方舟多模态模型进行图像反推中文提示词。
     """
 
     @classmethod
@@ -532,7 +542,20 @@ class NK_AIGC_PromptLibrary:
     def save_to_library(self, 正向提示词="", 负向提示词="", 图像=None,
                         条目名称="", 分类="自动", 标签="", 自动入库=True,
                         反推附加要求=""):
-        ui = {"prompt_library": {"saved": False, "entry": None}}
+        ui = {
+            "prompt_library": {
+                "saved": False,
+                "entry": None,
+                "image_base64": "",
+            }
+        }
+
+        # 无论是否自动入库，都把图像以 Base64 回传前端，供「图像反推」直接使用
+        if 图像 is not None:
+            try:
+                ui["prompt_library"]["image_base64"] = _tensor_to_data_url(图像)
+            except Exception as e:
+                print(f"[NK-AIGC] 提示词资源库图像转 Base64 失败: {e}")
 
         if 自动入库:
             try:
@@ -544,14 +567,16 @@ class NK_AIGC_PromptLibrary:
                     category=分类 or "自动",
                     tags=标签 or "",
                 )
-                ui["prompt_library"] = {"saved": True, "entry": entry}
+                ui["prompt_library"]["saved"] = True
+                ui["prompt_library"]["entry"] = entry
                 print(
                     f"[NK-AIGC] 提示词资源库已入库："
                     f"「{entry['name']}」 分类：{entry['category']}"
                 )
             except Exception as e:
                 print(f"[NK-AIGC] 提示词资源库入库失败: {e}")
-                ui["prompt_library"] = {"saved": False, "error": str(e)}
+                ui["prompt_library"]["saved"] = False
+                ui["prompt_library"]["error"] = str(e)
 
         return {
             "ui": ui,
