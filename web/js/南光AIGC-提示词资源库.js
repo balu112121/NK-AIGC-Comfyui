@@ -2,8 +2,17 @@
 import { app } from "../../scripts/app.js";
 
 const LIB_BASE = "/nk_aigc/prompt_library";
+const LIB_BASE_ALT = "/api/nk_aigc/prompt_library";
 
-// ── 通用工具 ──────────────────────────────────────────────
+// ── 通用请求：先走 /nk_aigc，404 时自动尝试 /api/nk_aigc ──
+async function apiFetch(subPath, options = {}) {
+    let resp = await fetch(`${LIB_BASE}${subPath}`, options);
+    if (resp.status === 404) {
+        resp = await fetch(`${LIB_BASE_ALT}${subPath}`, options);
+    }
+    return resp;
+}
+
 async function copyText(text) {
     const str = text || "";
     try {
@@ -36,7 +45,7 @@ function toast(msg, kind = "info") {
             z-index: 999999; font-size: 13px; line-height: 1.4;
             box-shadow: 0 6px 20px rgba(0,0,0,0.45);
             pointer-events: none; opacity: 0; transition: opacity .25s ease;
-            border: 1px solid #3a3a3a; max-width: 60vw; white-space: pre-line;`;
+            border: 1px solid #3a3a3a; max-width: 65vw; white-space: pre-line;`;
         document.body.appendChild(el);
     }
     if (kind === "success") el.style.borderColor = "#4a7a3a";
@@ -46,7 +55,7 @@ function toast(msg, kind = "info") {
     el.textContent = msg;
     el.style.opacity = "1";
     clearTimeout(el._timer);
-    el._timer = setTimeout(() => { el.style.opacity = "0"; }, 2600);
+    el._timer = setTimeout(() => { el.style.opacity = "0"; }, 3000);
 }
 
 function escapeHtml(s) {
@@ -162,8 +171,10 @@ const state = {
 
 async function fetchItems() {
     try {
-        const res = await fetch(`${LIB_BASE}/list`, { method: "GET" });
-        const data = await res.json();
+        const res = await apiFetch("/list", { method: "GET" });
+        const raw = await res.text();
+        let data = {};
+        try { data = JSON.parse(raw); } catch (e) { data = {}; }
         state.items = Array.isArray(data.items) ? data.items : [];
     } catch (e) {
         console.error("[NK-AIGC] 提示词资源库拉取失败", e);
@@ -308,17 +319,19 @@ function createCard(it) {
     btnDel.addEventListener("click", async () => {
         if (!confirm(`确定删除「${it.name || "未命名"}」？此操作不可恢复。`)) return;
         try {
-            const res = await fetch(`${LIB_BASE}/delete`, {
+            const res = await apiFetch("/delete", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id: it.id }),
             });
-            const data = await res.json();
+            const raw = await res.text();
+            let data = {};
+            try { data = JSON.parse(raw); } catch (e) {}
             if (data.ok) {
                 toast("🗑️ 已删除", "success");
                 await refreshAll();
             } else {
-                toast("删除失败: " + (data.error || "未知错误"), "error");
+                toast("删除失败: " + (data.error || raw.slice(0, 120)), "error");
             }
         } catch (e) {
             toast("删除失败: " + e, "error");
@@ -466,17 +479,14 @@ async function fetchViewImageAsDataUrl(filename, subfolder = "", type = "input")
 async function resolveImageValue(val) {
     if (!val) return "";
 
-    // 1) data URL
     if (typeof val === "string" && val.startsWith("data:image")) {
         return val;
     }
 
-    // 2) http/https/blob 地址
     if (typeof val === "string" && /^(https?:|blob:)/i.test(val)) {
         return await fetchUrlAsDataUrl(val);
     }
 
-    // 3) ComfyUI 图像对象 {filename, subfolder, type}
     if (typeof val === "object" && val.filename) {
         const candidates = [];
         if (val.type) candidates.push(val.type);
@@ -489,7 +499,6 @@ async function resolveImageValue(val) {
         return "";
     }
 
-    // 4) 纯字符串文件名（如 "1768547994272.jpg" 或 "sub/xxx.png"）
     if (typeof val === "string" && val.trim()) {
         let raw = val.trim();
         raw = raw.replace(/^\[(input|output|temp)\]\s*/i, "");
@@ -517,7 +526,6 @@ async function resolveUpstreamImageDataUrl(node, depth = 0, visited = new Set())
     if (visited.has(node.id)) return "";
     visited.add(node.id);
 
-    // 1) 上游节点预览图 imgs
     if (Array.isArray(node.imgs) && node.imgs.length > 0) {
         const idx = typeof node.imageIndex === "number" ? node.imageIndex : 0;
         const imgObj = node.imgs[idx] || node.imgs[0];
@@ -528,7 +536,6 @@ async function resolveUpstreamImageDataUrl(node, depth = 0, visited = new Set())
         }
     }
 
-    // 2) 上游节点 widgets 里找常见图像字段
     const candidateWidgets = [
         "image", "filename", "file", "path", "image_path",
         "图像", "图片", "文件", "文件名", "图库目录", "选中图像", "选中图片",
@@ -555,7 +562,6 @@ async function resolveUpstreamImageDataUrl(node, depth = 0, visited = new Set())
         }
     }
 
-    // 3) 中转节点继续往上找
     if (Array.isArray(node.inputs)) {
         for (const inp of node.inputs) {
             if (!inp || inp.link == null) continue;
@@ -579,7 +585,6 @@ async function resolveUpstreamImageDataUrl(node, depth = 0, visited = new Set())
 }
 
 async function tensorWidgetToDataUrl(node) {
-    // 1. 优先追踪「图像」输入端口的上游连接
     const input = node.inputs?.find(i => i.name === "图像" || /image/i.test(i.name || ""));
     if (input && input.link != null) {
         const link = app.graph?.links?.[input.link]
@@ -594,7 +599,6 @@ async function tensorWidgetToDataUrl(node) {
         }
     }
 
-    // 2. 兼容非 forceInput 情况
     if (Array.isArray(node.widgets)) {
         const imgWidget = node.widgets.find(w => w.name === "图像" || w.name === "image");
         if (imgWidget) {
@@ -603,7 +607,6 @@ async function tensorWidgetToDataUrl(node) {
         }
     }
 
-    // 3. 后备：上次执行缓存的 base64
     if (nodeImageCache.has(node.id)) {
         return nodeImageCache.get(node.id) || "";
     }
@@ -611,7 +614,7 @@ async function tensorWidgetToDataUrl(node) {
     return "";
 }
 
-// ── 图像反推主流程 ────────────────────────────────────────
+// ── 图像反推主流程（安全解析响应文本） ────────────────────
 async function doReversePrompt(node) {
     if (!arkState.apiKey) {
         const dlg = ensureArkKeyDialog();
@@ -635,7 +638,7 @@ async function doReversePrompt(node) {
     toast("⏳ 正在调用火山方舟反推中文提示词（<=1000字）...", "info");
 
     try {
-        const resp = await fetch(`${LIB_BASE}/reverse`, {
+        const resp = await apiFetch("/reverse", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -645,7 +648,24 @@ async function doReversePrompt(node) {
                 extra_instruction: extra,
             }),
         });
-        const data = await resp.json();
+
+        const rawText = await resp.text();
+        let data = null;
+        try {
+            data = JSON.parse(rawText);
+        } catch (parseErr) {
+            const preview = rawText.slice(0, 200).replace(/\s+/g, " ");
+            if (resp.status === 404 || resp.status === 405) {
+                toast(
+                    `❌ 后端接口未注册 (HTTP ${resp.status})。\n请确认已保存最新 nodes/南光AIGC-提示词资源库.py 并完全重启 ComfyUI（不是只刷新网页）。\n返回内容: ${preview}`,
+                    "error"
+                );
+            } else {
+                toast(`❌ 后端返回非 JSON (HTTP ${resp.status})：\n${preview}`, "error");
+            }
+            return;
+        }
+
         if (!data.ok) {
             toast("❌ 反推失败：" + (data.error || "未知错误"), "error");
             return;
@@ -654,7 +674,6 @@ async function doReversePrompt(node) {
         const positive = data.positive || "";
         const negative = data.negative || "";
 
-        // 自动填入「正向提示词」「负向提示词」两个 widget
         const posWidget = node.widgets?.find(w => w.name === "正向提示词");
         const negWidget = node.widgets?.find(w => w.name === "负向提示词");
         if (posWidget) {
@@ -694,7 +713,6 @@ app.registerExtension({
         nodeType.prototype.onNodeCreated = function () {
             const r = onNodeCreated ? onNodeCreated.apply(this, arguments) : undefined;
 
-            // ── 资源库相关按钮 ─────────────────────────────
             this.addWidget("button", "📚 打开提示词资源库", null, () => {
                 openPanel();
             });
@@ -715,7 +733,6 @@ app.registerExtension({
                 toast("✅ 已复制负向提示词", "success");
             });
 
-            // ── 火山方舟图像反推 ────────────────────────────
             this.addWidget("button", "🔑 设置方舟 API Key", null, () => {
                 const dlg = ensureArkKeyDialog();
                 dlg.querySelector("#nk-ark-key-input").value = arkState.apiKey || "";
@@ -723,7 +740,6 @@ app.registerExtension({
                 dlg.classList.add("open");
             });
 
-            // 模型预设下拉切换
             this.addWidget("combo", "方舟模型预设", arkState.model, (v) => {
                 arkState.model = v;
                 try { localStorage.setItem(ARK_MODEL_STORAGE, v); } catch (e) {}
@@ -741,7 +757,6 @@ app.registerExtension({
             return r;
         };
 
-        // 节点执行后：接收 Python 返回的 UI 数据 → 弹提示 + 缓存 Base64 图像
         const onExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (message) {
             if (onExecuted) onExecuted.apply(this, arguments);
