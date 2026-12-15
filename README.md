@@ -36,6 +36,10 @@ python -m pip install -r custom_nodes/NK-AIGC-Comfyui/requirements.txt
 
 南光AIGC丨AI绘画提示词、模型、图像、音频、视频、工作流定制，节点软件开发服务。
 
+RunningHub AI原生AI智能体驱动的内容创作平台!
+拥有6000+节点,更高GPU算力,在线开发和运行comfyui工作流,让出图更快捷! RunningHUB-更是国内开发者发布分享和学习海量创意comfyui工作流的社区
+让我开启您的AI绘画5.0时代  https://www.runninghub.cn?inviteCode=t7ztfeiw
+
 南光AIGC绘画 仙宫云新人注册网址---https://www.xiangongyun.com/register/MJAT43 新人注册仙宫云送5元代金券， 填写邀请码（输入我们的邀请码：MJAT43 ）还额外送3元代金券 完成后可以得到仙宫云8元账户余额，可以免费带你玩转5小时发高配4090 D显卡AIGC绘画。
 
 南光AIGC官网 👉https://nanko.apps.vibex.cn/
