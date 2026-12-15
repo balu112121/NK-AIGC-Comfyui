@@ -1,5 +1,6 @@
 // NK-AIGC-Comfyui / web/js / 南光AIGC-提示词资源库.js
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 const LIB_BASE = "/nk_aigc/prompt_library";
 const LIB_BASE_ALT = "/api/nk_aigc/prompt_library";
@@ -358,16 +359,15 @@ async function openPanel() {
 }
 
 // ══════════════════════════════════════════════════════════
-// 火山方舟 API Key / 模型预设
+// 火山方舟 API Key / 可用模型配置
 // ══════════════════════════════════════════════════════════
 const ARK_KEY_STORAGE = "nk_aigc_ark_api_key";
-const ARK_MODEL_STORAGE = "nk_aigc_ark_model";
+const ARK_MODEL_STORAGE = "nk_aigc_ark_model_v2";
 
 const arkState = {
     apiKey: "",
-    model: "doubao-seed-2-1-lite-260915",
+    model: "deepseek-v4-1-flash-economy-261017",
     models: [
-        "doubao-seed-2-1-lite-260915",
         "deepseek-v4-1-flash-economy-261017",
     ],
 };
@@ -378,6 +378,20 @@ try {
     const savedModel = localStorage.getItem(ARK_MODEL_STORAGE);
     if (savedModel && arkState.models.includes(savedModel)) arkState.model = savedModel;
 } catch (e) { /* 忽略 */ }
+
+async function syncArkConfigToBackend() {
+    if (!arkState.apiKey) return;
+    try {
+        await apiFetch("/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                api_key: arkState.apiKey,
+                model: arkState.model,
+            }),
+        });
+    } catch (e) { /* 忽略 */ }
+}
 
 function ensureArkKeyDialog() {
     let dlg = document.getElementById("nk-pl-ark-key-dialog");
@@ -412,7 +426,7 @@ function ensureArkKeyDialog() {
             <input id="nk-ark-key-input" type="password" placeholder="粘贴火山方舟 API Key" />
             <label>模型预设</label>
             <select id="nk-ark-model-select"></select>
-            <div class="nk-ark-tip">Key 仅保存在本浏览器 localStorage，不会上传到任何第三方服务器。</div>
+            <div class="nk-ark-tip">Key 仅保存在本浏览器 localStorage 并同步至本机 ComfyUI 内存，不写入工作流 JSON。</div>
             <div class="nk-ark-actions">
                 <button class="nk-ark-cancel" id="nk-ark-cancel">取消</button>
                 <button class="nk-ark-save" id="nk-ark-save">保存</button>
@@ -434,7 +448,7 @@ function ensureArkKeyDialog() {
         if (e.target === dlg) dlg.classList.remove("open");
     });
     dlg.querySelector("#nk-ark-cancel").addEventListener("click", () => dlg.classList.remove("open"));
-    dlg.querySelector("#nk-ark-save").addEventListener("click", () => {
+    dlg.querySelector("#nk-ark-save").addEventListener("click", async () => {
         const key = dlg.querySelector("#nk-ark-key-input").value.trim();
         const model = sel.value;
         if (!key) { toast("⚠️ API Key 不能为空", "error"); return; }
@@ -444,6 +458,7 @@ function ensureArkKeyDialog() {
             localStorage.setItem(ARK_KEY_STORAGE, key);
             localStorage.setItem(ARK_MODEL_STORAGE, model);
         } catch (e) { /* 忽略 */ }
+        await syncArkConfigToBackend();
         dlg.classList.remove("open");
         toast("✅ API Key 已保存", "success");
     });
@@ -614,7 +629,53 @@ async function tensorWidgetToDataUrl(node) {
     return "";
 }
 
-// ── 图像反推主流程（安全解析响应文本） ────────────────────
+// ══════════════════════════════════════════════════════════
+// 手动 / 自动图像反推
+// ══════════════════════════════════════════════════════════
+function applyReversedPromptsToNode(node, positive, negative) {
+    const posWidget = node.widgets?.find(w => w.name === "正向提示词");
+    const negWidget = node.widgets?.find(w => w.name === "负向提示词");
+    if (posWidget) {
+        posWidget.value = positive || "";
+        try { posWidget.callback?.(posWidget.value); } catch (e) {}
+    }
+    if (negWidget) {
+        negWidget.value = negative || "";
+        try { negWidget.callback?.(negWidget.value); } catch (e) {}
+    }
+    try { node.setDirtyCanvas?.(true, true); } catch (e) {}
+    try { app.graph?.setDirtyCanvas?.(true, true); } catch (e) {}
+    try { app.graph?.change?.(); } catch (e) {}
+}
+
+async function requestReverse(imageDataUrl, extraInstruction = "") {
+    const model = arkState.model || "deepseek-v4-1-flash-economy-261017";
+    const resp = await apiFetch("/reverse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            image_data_url: imageDataUrl,
+            api_key: arkState.apiKey || "",
+            model: model,
+            extra_instruction: extraInstruction || "",
+        }),
+    });
+
+    const rawText = await resp.text();
+    let data = null;
+    try {
+        data = JSON.parse(rawText);
+    } catch (parseErr) {
+        const preview = rawText.slice(0, 200).replace(/\s+/g, " ");
+        throw new Error(`后端返回非 JSON (HTTP ${resp.status})：${preview}`);
+    }
+    if (!data.ok) {
+        throw new Error(data.error || "未知错误");
+    }
+    return data;
+}
+
+// 手动点击按钮反推
 async function doReversePrompt(node) {
     if (!arkState.apiKey) {
         const dlg = ensureArkKeyDialog();
@@ -635,68 +696,110 @@ async function doReversePrompt(node) {
     const extraWidget = node.widgets?.find(w => w.name === "反推附加要求");
     const extra = (extraWidget?.value || "").trim();
 
-    toast("⏳ 正在调用火山方舟反推中文提示词（<=1000字）...", "info");
+    toast(`⏳ 正在调用火山方舟（${arkState.model}）反推中文提示词（<=1000字）...`, "info");
 
     try {
-        const resp = await apiFetch("/reverse", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                image_data_url: dataUrl,
-                api_key: arkState.apiKey,
-                model: arkState.model,
-                extra_instruction: extra,
-            }),
-        });
-
-        const rawText = await resp.text();
-        let data = null;
-        try {
-            data = JSON.parse(rawText);
-        } catch (parseErr) {
-            const preview = rawText.slice(0, 200).replace(/\s+/g, " ");
-            if (resp.status === 404 || resp.status === 405) {
-                toast(
-                    `❌ 后端接口未注册 (HTTP ${resp.status})。\n请确认已保存最新 nodes/南光AIGC-提示词资源库.py 并完全重启 ComfyUI（不是只刷新网页）。\n返回内容: ${preview}`,
-                    "error"
-                );
-            } else {
-                toast(`❌ 后端返回非 JSON (HTTP ${resp.status})：\n${preview}`, "error");
-            }
-            return;
-        }
-
-        if (!data.ok) {
-            toast("❌ 反推失败：" + (data.error || "未知错误"), "error");
-            return;
-        }
-
+        const data = await requestReverse(dataUrl, extra);
         const positive = data.positive || "";
         const negative = data.negative || "";
-
-        const posWidget = node.widgets?.find(w => w.name === "正向提示词");
-        const negWidget = node.widgets?.find(w => w.name === "负向提示词");
-        if (posWidget) {
-            posWidget.value = positive;
-            try { posWidget.callback?.(posWidget.value); } catch (e) {}
-        }
-        if (negWidget) {
-            negWidget.value = negative;
-            try { negWidget.callback?.(negWidget.value); } catch (e) {}
-        }
-
-        try { node.setDirtyCanvas?.(true, true); } catch (e) {}
-        try { app.graph?.setDirtyCanvas?.(true, true); } catch (e) {}
-        try { app.graph?.change?.(); } catch (e) {}
+        applyReversedPromptsToNode(node, positive, negative);
 
         const posLen = positive.length;
         const negLen = negative.length;
         toast(
-            `✅ 反推完成（${arkState.model}）\n中文正向 ${posLen} 字 / 负向 ${negLen} 字（共 ${posLen + negLen}/1000 字），已自动填入输入框`,
+            `✅ 反推完成（${data.model || arkState.model}）\n中文正向 ${posLen} 字 / 负向 ${negLen} 字（共 ${posLen + negLen}/1000 字），已自动填入输入框`,
             "success"
         );
     } catch (e) {
-        toast("❌ 反推请求异常：" + e, "error");
+        toast("❌ 反推失败：" + e.message, "error");
+    }
+}
+
+// 自动反推：供 Queue Prompt 前拦截调用
+let _autoReverseQueueRunning = false;
+
+async function autoReverseSingleNode(node) {
+    const autoWidget = node.widgets?.find(w => w.name === "自动反推");
+    if (!autoWidget || !autoWidget.value) return false;
+    if (node._nkAutoReversing) return false;
+
+    const dataUrl = await tensorWidgetToDataUrl(node);
+    if (!dataUrl) {
+        console.warn("[NK-AIGC] 开启了自动反推，但未获取到图像");
+        return false;
+    }
+
+    if (!arkState.apiKey) {
+        toast("⚠️ 开启了自动反推，但未设置火山方舟 API Key", "error");
+        return false;
+    }
+
+    node._nkAutoReversing = true;
+    try {
+        toast("⏳ 自动反推中...", "info");
+        const extraWidget = node.widgets?.find(w => w.name === "反推附加要求");
+        const extra = (extraWidget?.value || "").trim();
+        const data = await requestReverse(dataUrl, extra);
+        const positive = data.positive || "";
+        const negative = data.negative || "";
+        applyReversedPromptsToNode(node, positive, negative);
+        toast(
+            `✅ 自动反推完成（${data.model || arkState.model}）\n正向 ${positive.length} 字 / 负向 ${negative.length} 字`,
+            "success"
+        );
+        return true;
+    } catch (e) {
+        toast("❌ 自动反推失败：" + (e.message || e), "error");
+        return false;
+    } finally {
+        node._nkAutoReversing = false;
+    }
+}
+
+async function autoReverseGraphNodes() {
+    if (_autoReverseQueueRunning) return;
+    const nodes = app.graph?._nodes || [];
+    const targets = nodes.filter(n =>
+        (n.type === "NK_AIGC_PromptLibrary" || n.comfyClass === "NK_AIGC_PromptLibrary") &&
+        n.widgets?.find(w => w.name === "自动反推")?.value === true
+    );
+    if (targets.length === 0) return;
+
+    _autoReverseQueueRunning = true;
+    try {
+        for (const node of targets) {
+            await autoReverseSingleNode(node);
+        }
+    } finally {
+        _autoReverseQueueRunning = false;
+    }
+}
+
+// 兜底：若直接走 api.queuePrompt，检查 API prompt 中为空的提示词
+async function autoReverseApiPromptObject(prompt) {
+    if (!prompt || typeof prompt !== "object") return;
+    for (const [nodeId, nodeData] of Object.entries(prompt)) {
+        if (!nodeData || nodeData.class_type !== "NK_AIGC_PromptLibrary") continue;
+        const inputs = nodeData.inputs || {};
+        if (inputs["自动反推"] !== true) continue;
+        if ((inputs["正向提示词"] || "").trim()) continue;
+
+        // 从图里找到对应节点并反推
+        const graphNode = app.graph?.getNodeById?.(Number(nodeId))
+            || app.graph?._nodes?.find(n => String(n.id) === String(nodeId));
+        if (!graphNode) continue;
+
+        try {
+            const ok = await autoReverseSingleNode(graphNode);
+            if (ok) {
+                const posW = graphNode.widgets?.find(w => w.name === "正向提示词");
+                const negW = graphNode.widgets?.find(w => w.name === "负向提示词");
+                inputs["正向提示词"] = posW?.value || "";
+                inputs["负向提示词"] = negW?.value || "";
+            }
+        } catch (e) {
+            console.warn("[NK-AIGC] API prompt 自动反推兜底异常", e);
+        }
     }
 }
 
@@ -705,6 +808,41 @@ async function doReversePrompt(node) {
 // ══════════════════════════════════════════════════════════
 app.registerExtension({
     name: "NK.AIGC.PromptLibrary",
+
+    async setup() {
+        // 同步本地保存的 API Key 到后端内存，供自动反推兜底
+        await syncArkConfigToBackend();
+
+        // 拦截 app.queuePrompt：在执行工作流前自动反推开启开关的节点
+        if (app.queuePrompt && !app.queuePrompt._nkAutoReversePatched) {
+            const orig = app.queuePrompt.bind(app);
+            const wrapped = async function (...args) {
+                try {
+                    await autoReverseGraphNodes();
+                } catch (e) {
+                    console.warn("[NK-AIGC] 自动反推预处理失败", e);
+                }
+                return orig(...args);
+            };
+            wrapped._nkAutoReversePatched = true;
+            app.queuePrompt = wrapped;
+        }
+
+        // 兜底拦截 api.queuePrompt
+        if (api?.queuePrompt && !api.queuePrompt._nkAutoReversePatched) {
+            const origApi = api.queuePrompt.bind(api);
+            const wrappedApi = async function (number, prompt, ...rest) {
+                try {
+                    await autoReverseApiPromptObject(prompt);
+                } catch (e) {
+                    console.warn("[NK-AIGC] api.queuePrompt 自动反推兜底失败", e);
+                }
+                return origApi(number, prompt, ...rest);
+            };
+            wrappedApi._nkAutoReversePatched = true;
+            api.queuePrompt = wrappedApi;
+        }
+    },
 
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== "NK_AIGC_PromptLibrary") return;
@@ -743,6 +881,7 @@ app.registerExtension({
             this.addWidget("combo", "方舟模型预设", arkState.model, (v) => {
                 arkState.model = v;
                 try { localStorage.setItem(ARK_MODEL_STORAGE, v); } catch (e) {}
+                syncArkConfigToBackend();
             }, {
                 values: arkState.models,
             });
@@ -772,6 +911,10 @@ app.registerExtension({
                 toast(`✅ 已入库：「${name}」${cat ? ` · ${cat}` : ""}`, "success");
             } else if (pl?.error) {
                 toast(`❌ 入库失败：${pl.error}`, "error");
+            }
+
+            if (pl?.auto_reverse_error) {
+                toast(`❌ 后端自动反推失败：${pl.auto_reverse_error}`, "error");
             }
         };
     },
