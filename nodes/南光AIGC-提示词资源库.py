@@ -1,0 +1,571 @@
+# -*- coding: utf-8 -*-
+"""
+南光AIGC-提示词资源库（子节点）
+
+功能：
+  1. 接收文生图的正向提示词、负向提示词与生成后的图像
+  2. 自动命名、自动分类、自动打标签
+  3. 打包保存到 resources/prompt_library（图像 + JSON 索引）
+  4. 前端提供资源库面板，可搜索、分类筛选、一键复制正/负提示词、删除条目
+  5. 接入火山方舟平台，API 调用多模态大模型进行图像反推提示词，
+     自动把反推出的正向/负向提示词回填到节点输入框
+
+节点类别：南光AIGC/提示词
+节点名称：南光AIGC-提示词资源库
+"""
+
+import os
+import re
+import io
+import json
+import time
+import uuid
+import base64
+import asyncio
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+from aiohttp import web
+from server import PromptServer
+
+
+# ══════════════════════════════════════════════════════════════
+# 存储路径（相对 NK-AIGC-Comfyui/ 根目录）
+# ══════════════════════════════════════════════════════════════
+_BASE_DIR = Path(__file__).resolve().parent.parent          # NK-AIGC-Comfyui/
+_LIBRARY_DIR = _BASE_DIR / "resources" / "prompt_library"
+_IMAGES_DIR = _LIBRARY_DIR / "images"
+_INDEX_FILE = _LIBRARY_DIR / "index.json"
+
+_LOCK = threading.Lock()
+
+
+def _ensure_dirs():
+    _LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    _IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _load_index() -> list:
+    if not _INDEX_FILE.exists():
+        return []
+    try:
+        with _INDEX_FILE.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        print(f"[NK-AIGC] 提示词资源库索引读取失败: {e}")
+        return []
+
+
+def _save_index(items: list):
+    _ensure_dirs()
+    with _INDEX_FILE.open("w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=2)
+
+
+# ══════════════════════════════════════════════════════════════
+# 自动分类 / 自动命名
+# ══════════════════════════════════════════════════════════════
+_CATEGORY_KEYWORDS = [
+    ("人物肖像", ["portrait", "人像", "肖像", "少女", "女人", "男人", "girl", "woman", "man", "face", "脸部", "人物", "角色"]),
+    ("风景自然", ["landscape", "风景", "山脉", "海", "森林", "sunset", "sunrise", "mountain", "forest", "scenery", "自然", "海边", "天空"]),
+    ("动漫二次元", ["anime", "动漫", "二次元", "manga", "卡通", "cartoon", "chibi", "二次元"]),
+    ("产品电商", ["product", "产品", "包装", "package", "bottle", "瓶", "commercial", "电商", "广告", "海报"]),
+    ("插画手绘", ["illustration", "插画", "手绘", "drawing", "watercolor", "水彩", "sketch", "素描"]),
+    ("3D渲染", ["3d", "c4d", "blender", "octane", "渲染", "render", "三维"]),
+    ("摄影写实", ["photo", "摄影", "photograph", "camera", "镜头", "bokeh", "写实", "realistic", "胶片"]),
+    ("建筑室内", ["architecture", "建筑", "interior", "室内", "house", "building", "room", "客厅", "卧室"]),
+    ("动物", ["animal", "动物", "cat", "猫", "dog", "狗", "bird", "鸟", "pet", "萌宠"]),
+    ("美食", ["food", "美食", "dish", "菜", "cake", "蛋糕", "cuisine", "甜品"]),
+    ("科幻未来", ["sci-fi", "科幻", "cyber", "赛博", "futuristic", "未来", "space", "太空", "机甲"]),
+    ("国风古风", ["chinese", "国风", "古风", "汉服", "水墨", "ink", "oriental", "水墨画", "仙侠"]),
+]
+
+_UNCLASSIFIED = "未分类"
+
+
+def _guess_category(positive: str) -> str:
+    text = (positive or "").lower()
+    for cat, kws in _CATEGORY_KEYWORDS:
+        for kw in kws:
+            if kw.lower() in text:
+                return cat
+    return _UNCLASSIFIED
+
+
+def _auto_name(positive: str, negative: str) -> str:
+    src = (positive or "").strip() or (negative or "").strip()
+    if not src:
+        return f"未命名-{time.strftime('%Y%m%d-%H%M%S')}"
+    first_line = src.splitlines()[0].strip()
+    name = re.sub(r"[\r\n\t]+", " ", first_line).strip()
+    if len(name) > 24:
+        name = name[:24].rstrip() + "…"
+    return name or f"未命名-{time.strftime('%Y%m%d-%H%M%S')}"
+
+
+# ══════════════════════════════════════════════════════════════
+# 图像保存
+# ══════════════════════════════════════════════════════════════
+def _save_image(image_tensor) -> str:
+    """保存 IMAGE 张量为 PNG，返回相对 _LIBRARY_DIR 的路径。"""
+    if image_tensor is None:
+        return ""
+
+    try:
+        if isinstance(image_tensor, torch.Tensor):
+            arr = image_tensor.detach().cpu().numpy()
+        else:
+            arr = np.asarray(image_tensor)
+    except Exception as e:
+        print(f"[NK-AIGC] 提示词资源库图像张量转换失败: {e}")
+        return ""
+
+    if arr.ndim == 4:
+        arr = arr[0]
+    if arr.ndim != 3:
+        return ""
+
+    if arr.shape[2] not in (1, 3, 4):
+        if arr.shape[0] in (1, 3, 4):
+            arr = np.transpose(arr, (1, 2, 0))
+        else:
+            return ""
+
+    if arr.shape[2] == 1:
+        arr = np.repeat(arr, 3, axis=2)
+
+    arr = np.clip(arr.astype(np.float32), 0.0, 1.0) * 255.0
+    arr = arr.astype(np.uint8)
+
+    if arr.shape[2] == 4:
+        img = Image.fromarray(arr, mode="RGBA")
+    else:
+        img = Image.fromarray(arr[:, :, :3], mode="RGB")
+
+    _ensure_dirs()
+    filename = f"{uuid.uuid4().hex}.png"
+    img.save(_IMAGES_DIR / filename, "PNG")
+    return f"images/{filename}"
+
+
+# ══════════════════════════════════════════════════════════════
+# 入库 / 删除 / 更新
+# ══════════════════════════════════════════════════════════════
+def _add_entry(positive: str, negative: str, image_tensor=None,
+               name: str = "", category: str = "", tags: str = "") -> dict:
+    _ensure_dirs()
+    with _LOCK:
+        items = _load_index()
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        final_name = (name or "").strip() or _auto_name(positive, negative)
+        final_cat = (category or "").strip()
+        if not final_cat or final_cat == "自动":
+            final_cat = _guess_category(positive)
+
+        tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
+
+        image_rel = ""
+        if image_tensor is not None:
+            image_rel = _save_image(image_tensor)
+
+        entry = {
+            "id": uuid.uuid4().hex[:12],
+            "name": final_name,
+            "category": final_cat,
+            "tags": tag_list,
+            "positive": positive or "",
+            "negative": negative or "",
+            "image": image_rel,
+            "created_at": now,
+            "updated_at": now,
+        }
+        items.append(entry)
+        _save_index(items)
+        return entry
+
+
+# ══════════════════════════════════════════════════════════════
+# 火山方舟 · 图像反推提示词
+# ══════════════════════════════════════════════════════════════
+_ARK_CHAT_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+_ARK_DEFAULT_MODEL = "doubao-seed-2-1-lite-260915"
+_ARK_MODEL_PRESETS = [
+    "doubao-seed-2-1-lite-260915",
+    "deepseek-v4-1-flash-economy-261017",
+]
+
+# 系统提示词：要求模型输出严格的 JSON，便于前端解析
+_REVERSE_SYSTEM_PROMPT = """你是一位专业的 AI 绘画提示词工程师。
+请根据用户提供的图像，反推出一套可直接用于文生图（如 Stable Diffusion / ComfyUI）的提示词。
+
+要求：
+1. 正向提示词用英文，逗号分隔，覆盖主体、外貌、服装、动作、场景、光线、构图、风格、画质等维度，控制在 150 个英文单词以内。
+2. 负向提示词用英文，逗号分隔，列出该图最可能出现的缺陷（如 lowres, bad anatomy, blurry, watermark, text, extra fingers 等），控制在 60 个英文单词以内。
+3. 只输出一个 JSON 对象，不要输出任何解释、Markdown 代码块或额外文字，格式严格如下：
+{"positive":"...","negative":"..."}
+"""
+
+
+def _tensor_to_data_url(image_tensor) -> str:
+    """把 ComfyUI IMAGE 张量转成 data:image/png;base64,... 形式的 Data URL。"""
+    try:
+        if isinstance(image_tensor, torch.Tensor):
+            arr = image_tensor.detach().cpu().numpy()
+        else:
+            arr = np.asarray(image_tensor)
+    except Exception:
+        return ""
+
+    if arr.ndim == 4:
+        arr = arr[0]
+    if arr.ndim != 3:
+        return ""
+
+    if arr.shape[2] not in (1, 3, 4):
+        if arr.shape[0] in (1, 3, 4):
+            arr = np.transpose(arr, (1, 2, 0))
+        else:
+            return ""
+
+    if arr.shape[2] == 1:
+        arr = np.repeat(arr, 3, axis=2)
+
+    arr = np.clip(arr.astype(np.float32), 0.0, 1.0) * 255.0
+    arr = arr.astype(np.uint8)
+
+    mode = "RGBA" if arr.shape[2] == 4 else "RGB"
+    img = Image.fromarray(arr, mode=mode)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
+def _extract_json_object(text: str) -> dict:
+    """从模型回复中稳健地提取 JSON 对象。"""
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+    raw = re.sub(r"\s*```$", "", raw)
+
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        try:
+            obj = json.loads(raw[start:end + 1])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return {}
+
+
+def _ark_reverse_prompt(
+    image_tensor,
+    api_key: str,
+    model: str = _ARK_DEFAULT_MODEL,
+    extra_instruction: str = "",
+) -> dict:
+    """调用火山方舟多模态模型，返回 {'positive': str, 'negative': str}。"""
+    if not api_key:
+        raise RuntimeError("未填写火山方舟 API Key。")
+
+    data_url = _tensor_to_data_url(image_tensor)
+    if not data_url:
+        raise RuntimeError("没有可用的图像输入，请把图像接入节点的「图像」端口。")
+
+    user_text = "请反推这张图像的 AI 绘画提示词，严格按系统要求输出 JSON。"
+    if extra_instruction.strip():
+        user_text += f"\n附加要求：{extra_instruction.strip()}"
+
+    body = {
+        "model": model or _ARK_DEFAULT_MODEL,
+        "messages": [
+            {"role": "system", "content": _REVERSE_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": data_url, "detail": "high"}},
+                    {"type": "text", "text": user_text},
+                ],
+            },
+        ],
+        "max_tokens": 1024,
+        "temperature": 0.3,
+        "thinking": {"type": "disabled"},
+    }
+
+    req = urllib.request.Request(
+        _ARK_CHAT_URL,
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body_text = e.read().decode("utf-8", errors="replace")
+        try:
+            msg = json.loads(body_text).get("error", {}).get("message") or body_text
+        except Exception:
+            msg = body_text
+        raise RuntimeError(f"方舟 API HTTP {e.code}: {msg}") from e
+    except Exception as e:
+        raise RuntimeError(f"方舟 API 请求失败: {e}") from e
+
+    content = (
+        data.get("choices", [{}])[0]
+        .get("message", {})
+        .get("content", "")
+    )
+    parsed = _extract_json_object(content)
+    positive = (parsed.get("positive") or "").strip()
+    negative = (parsed.get("negative") or "").strip()
+
+    if not positive and not negative:
+        positive = content.strip()
+
+    if not positive:
+        raise RuntimeError(f"模型返回内容无法解析为提示词：{content[:300]}")
+
+    return {"positive": positive, "negative": negative}
+
+
+# ══════════════════════════════════════════════════════════════
+# HTTP 路由（前端资源库面板调用）
+# ══════════════════════════════════════════════════════════════
+routes = PromptServer.instance.routes
+
+
+@routes.get("/nk_aigc/prompt_library/list")
+async def _pl_list(_request):
+    with _LOCK:
+        items = _load_index()
+    return web.json_response({"items": items})
+
+
+@routes.post("/nk_aigc/prompt_library/delete")
+async def _pl_delete(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "无效的 JSON"}, status=400)
+
+    eid = payload.get("id")
+    if not eid:
+        return web.json_response({"ok": False, "error": "缺少 id"}, status=400)
+
+    with _LOCK:
+        items = _load_index()
+        target = next((it for it in items if it.get("id") == eid), None)
+        if not target:
+            return web.json_response({"ok": False, "error": "条目不存在"}, status=404)
+
+        img_rel = target.get("image", "")
+        if img_rel:
+            try:
+                (_LIBRARY_DIR / img_rel).unlink()
+            except Exception:
+                pass
+
+        items = [it for it in items if it.get("id") != eid]
+        _save_index(items)
+
+    return web.json_response({"ok": True})
+
+
+@routes.post("/nk_aigc/prompt_library/update")
+async def _pl_update(request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "无效的 JSON"}, status=400)
+
+    eid = payload.get("id")
+    if not eid:
+        return web.json_response({"ok": False, "error": "缺少 id"}, status=400)
+
+    with _LOCK:
+        items = _load_index()
+        target = next((it for it in items if it.get("id") == eid), None)
+        if not target:
+            return web.json_response({"ok": False, "error": "条目不存在"}, status=404)
+
+        if "name" in payload:
+            target["name"] = (payload.get("name") or "").strip() or target.get("name", "")
+        if "category" in payload:
+            target["category"] = (payload.get("category") or "").strip() or target.get("category", _UNCLASSIFIED)
+        if "tags" in payload:
+            raw = payload.get("tags")
+            if isinstance(raw, str):
+                target["tags"] = [t.strip() for t in raw.split(",") if t.strip()]
+            elif isinstance(raw, list):
+                target["tags"] = [str(t).strip() for t in raw if str(t).strip()]
+
+        target["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        _save_index(items)
+        return web.json_response({"ok": True, "item": target})
+
+
+@routes.get("/nk_aigc/prompt_library/image")
+async def _pl_image(request):
+    rel = request.query.get("path", "")
+    if not rel:
+        return web.json_response({"error": "缺少 path"}, status=400)
+
+    try:
+        base = _LIBRARY_DIR.resolve()
+        full = (base / rel).resolve()
+        if not str(full).startswith(str(base) + os.sep):
+            return web.json_response({"error": "非法路径"}, status=403)
+        if not full.exists():
+            return web.json_response({"error": "文件不存在"}, status=404)
+        return web.FileResponse(full)
+    except Exception as e:
+        return web.json_response({"error": str(e)}, status=500)
+
+
+@routes.post("/nk_aigc/prompt_library/reverse")
+async def _pl_reverse(request):
+    """
+    接收前端上传的图像（data:image/png;base64,...）+ api_key + model，
+    调用火山方舟反推提示词，返回 {positive, negative}。
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "无效的 JSON"}, status=400)
+
+    data_url = (payload.get("image_data_url") or "").strip()
+    api_key = (payload.get("api_key") or "").strip()
+    model = (payload.get("model") or _ARK_DEFAULT_MODEL).strip()
+    extra = (payload.get("extra_instruction") or "").strip()
+
+    if not data_url:
+        return web.json_response(
+            {"ok": False, "error": "缺少图像数据，请确认节点「图像」端口已接入"},
+            status=400,
+        )
+    if not api_key:
+        return web.json_response({"ok": False, "error": "请先填写火山方舟 API Key"}, status=400)
+
+    try:
+        b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
+        raw = base64.b64decode(b64_part)
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        arr = np.asarray(img).astype(np.float32) / 255.0
+        tensor = torch.from_numpy(arr)[None, ...]
+    except Exception as e:
+        return web.json_response(
+            {"ok": False, "error": f"图像解析失败：{e}"}, status=400
+        )
+
+    try:
+        result = await asyncio.to_thread(
+            _ark_reverse_prompt, tensor, api_key, model, extra
+        )
+        return web.json_response({"ok": True, **result})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e)}, status=200)
+
+
+@routes.get("/nk_aigc/prompt_library/ark_models")
+async def _pl_ark_models(_request):
+    """返回可用的模型预设列表，前端下拉框动态取用。"""
+    return web.json_response({"models": _ARK_MODEL_PRESETS})
+
+
+# ══════════════════════════════════════════════════════════════
+# 节点类
+# ══════════════════════════════════════════════════════════════
+class NK_AIGC_PromptLibrary:
+    """
+    南光AIGC-提示词资源库
+    子节点：把正向提示词 / 负向提示词 / 生成图像自动入库并管理，
+    同时支持通过火山方舟多模态模型进行图像反推提示词。
+    """
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "正向提示词": ("STRING", {"multiline": True, "default": ""}),
+                "负向提示词": ("STRING", {"multiline": True, "default": ""}),
+            },
+            "optional": {
+                "图像": ("IMAGE", {"forceInput": True}),
+                "条目名称": ("STRING", {"multiline": False, "default": ""}),
+                "分类": ("STRING", {"multiline": False, "default": "自动"}),
+                "标签": ("STRING", {"multiline": False, "default": ""}),
+                "自动入库": ("BOOLEAN", {"default": True}),
+                "反推附加要求": ("STRING", {"multiline": False, "default": ""}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("正向提示词", "负向提示词")
+    FUNCTION = "save_to_library"
+    CATEGORY = "南光AIGC/提示词"
+    OUTPUT_NODE = True
+
+    def save_to_library(self, 正向提示词="", 负向提示词="", 图像=None,
+                        条目名称="", 分类="自动", 标签="", 自动入库=True,
+                        反推附加要求=""):
+        ui = {"prompt_library": {"saved": False, "entry": None}}
+
+        if 自动入库:
+            try:
+                entry = _add_entry(
+                    positive=正向提示词 or "",
+                    negative=负向提示词 or "",
+                    image_tensor=图像,
+                    name=条目名称 or "",
+                    category=分类 or "自动",
+                    tags=标签 or "",
+                )
+                ui["prompt_library"] = {"saved": True, "entry": entry}
+                print(
+                    f"[NK-AIGC] 提示词资源库已入库："
+                    f"「{entry['name']}」 分类：{entry['category']}"
+                )
+            except Exception as e:
+                print(f"[NK-AIGC] 提示词资源库入库失败: {e}")
+                ui["prompt_library"] = {"saved": False, "error": str(e)}
+
+        return {
+            "ui": ui,
+            "result": (正向提示词 or "", 负向提示词 or ""),
+        }
+
+
+# ══════════════════════════════════════════════════════════════
+# 节点注册映射
+# ══════════════════════════════════════════════════════════════
+NODE_CLASS_MAPPINGS = {
+    "NK_AIGC_PromptLibrary": NK_AIGC_PromptLibrary,
+}
+
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "NK_AIGC_PromptLibrary": "南光AIGC-提示词资源库",
+}
