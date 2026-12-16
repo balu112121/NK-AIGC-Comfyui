@@ -1,0 +1,286 @@
+{
+  "id": "9d72b2c8-6062-46b3-8e07-d4de8ffddc8d",
+  "revision": 0,
+  "last_node_id": 5,
+  "last_link_id": 4,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "PreviewImage",
+      "pos": [
+        -3320.446647074402,
+        -483.54997997895805
+      ],
+      "size": [
+        265.3989284811205,
+        387.75531045691855
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "label": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.2",
+        "Node name for S&R": "PreviewImage",
+        "ue_properties": {
+          "version": "8.0.2",
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "title_regex": null,
+          "input_regex": null,
+          "group_regex": null,
+          "title_regex_invert": false,
+          "input_regex_invert": false,
+          "group_regex_invert": false,
+          "apply_to_unrepeated": 0,
+          "send_to_any": 0,
+          "string_to_combo": 0,
+          "repeated_type_rule": 0,
+          "group_restricted": 0,
+          "color_restricted": 0
+        }
+      },
+      "widgets_values": [],
+      "widgets_values_named": {}
+    },
+    {
+      "id": 4,
+      "type": "NK_AIGC_SaveRGBAImage",
+      "pos": [
+        -3047.2764458774936,
+        -484.69705092271494
+      ],
+      "size": [
+        306.6071406125011,
+        387.17476926649056
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "图像",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "label": "文件名前缀",
+          "name": "文件名前缀",
+          "type": "STRING",
+          "widget": {
+            "name": "文件名前缀"
+          },
+          "link": null
+        },
+        {
+          "label": "文件格式",
+          "name": "文件格式",
+          "type": "COMBO",
+          "widget": {
+            "name": "文件格式"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Images",
+          "name": "Images",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "aux_id": "balu112121/NK-AIGC-Comfyui",
+        "ver": "2ce9b68eb4e3a659fa261aecf654ba97f5055873",
+        "Node name for S&R": "NK_AIGC_SaveRGBAImage",
+        "ue_properties": {
+          "version": "8.0.2",
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "title_regex": null,
+          "input_regex": null,
+          "group_regex": null,
+          "title_regex_invert": false,
+          "input_regex_invert": false,
+          "group_regex_invert": false,
+          "apply_to_unrepeated": 0,
+          "send_to_any": 0,
+          "string_to_combo": 0,
+          "repeated_type_rule": 0,
+          "group_restricted": 0,
+          "color_restricted": 0
+        }
+      },
+      "widgets_values": [
+        "南光AIGC",
+        "png",
+        "ComfyUI/output（PNG 保留 Alpha）",
+        "南光AIGC_00008_.png"
+      ],
+      "widgets_values_named": {
+        "文件名前缀": "南光AIGC",
+        "文件格式": "png",
+        "输出目录": "ComfyUI/output（PNG 保留 Alpha）",
+        "最后保存": "南光AIGC_00008_.png"
+      }
+    },
+    {
+      "id": 5,
+      "type": "NK_AIGC_BEN3RemoveBackground",
+      "pos": [
+        -3665.6914364332156,
+        -482.6723843824346
+      ],
+      "size": [
+        340,
+        390
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "image",
+          "name": "image",
+          "type": "STRING",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        },
+        {
+          "label": "model_preset",
+          "name": "model_preset",
+          "type": "COMBO",
+          "widget": {
+            "name": "model_preset"
+          },
+          "link": null
+        },
+        {
+          "label": "invert_mask",
+          "name": "invert_mask",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "invert_mask"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "image",
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            3,
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "aux_id": "balu112121/NK-AIGC-Comfyui",
+        "ver": "2ce9b68eb4e3a659fa261aecf654ba97f5055873",
+        "Node name for S&R": "NK_AIGC_BEN3RemoveBackground",
+        "ue_properties": {
+          "version": "8.0.2",
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "title_regex": null,
+          "input_regex": null,
+          "group_regex": null,
+          "title_regex_invert": false,
+          "input_regex_invert": false,
+          "group_regex_invert": false,
+          "apply_to_unrepeated": 0,
+          "send_to_any": 0,
+          "string_to_combo": 0,
+          "repeated_type_rule": 0,
+          "group_restricted": 0,
+          "color_restricted": 0
+        }
+      },
+      "widgets_values": [
+        "烤地瓜素材_3_童彩美育_来自小红书网页版.jpg",
+        "ben3.safetensors",
+        false,
+        "烤地瓜素材_3_童彩美育_来自小红书网页版.jpg"
+      ],
+      "widgets_values_named": {
+        "image": "烤地瓜素材_3_童彩美育_来自小红书网页版.jpg",
+        "model_preset": "ben3.safetensors",
+        "invert_mask": false,
+        "image_upload_preview": "烤地瓜素材_3_童彩美育_来自小红书网页版.jpg"
+      }
+    }
+  ],
+  "links": [
+    [
+      3,
+      5,
+      0,
+      2,
+      0,
+      "IMAGE"
+    ],
+    [
+      4,
+      5,
+      0,
+      4,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "南光AIGC-BEN3移除背景",
+      "bounding": [
+        -3675.6914364332156,
+        -554.6970509227149,
+        945.022131168223,
+        472.02466654028035
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "ds": {
+      "scale": 1.167184107045001,
+      "offset": [
+        4037.206004309733,
+        728.3309751315222
+      ]
+    },
+    "frontendVersion": "1.59.6",
+    "VHS_latentpreview": false,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true
+  },
+  "version": 0.4,
+  "seed_widgets": {}
+}
